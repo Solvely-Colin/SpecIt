@@ -1,7 +1,7 @@
 package ui
 
 import (
-	"os"
+	"context"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -77,7 +77,7 @@ func (m *ProviderModel) Update(msg tea.Msg) (ScreenModel, tea.Cmd) {
 			m.moveCursor(-1)
 		case "down", "j":
 			m.moveCursor(1)
-		case "enter":
+		case "enter", "ctrl+j", "ctrl+m":
 			if m.hasAvailable && m.providers[m.cursor].available {
 				selected := m.providers[m.cursor].detected
 				return m, func() tea.Msg {
@@ -107,6 +107,11 @@ func (m *ProviderModel) View() string {
 // ---------------------------------------------------------------------------
 
 func (m *ProviderModel) viewProviderList() string {
+	w := m.width
+
+	// Header bar
+	headerBar := renderAppHeaderBar(m.theme, w, "Select Provider")
+
 	// Build the provider rows.
 	var rows []string
 	for i, p := range m.providers {
@@ -115,31 +120,35 @@ func (m *ProviderModel) viewProviderList() string {
 	list := strings.Join(rows, "\n")
 
 	header := m.theme.Body.Render("Found these AI providers on your system:")
-	helpKeys := []string{
-		m.theme.HelpKey.Render("↑↓") + m.theme.HelpBar.Render(" select"),
-		m.theme.HelpKey.Render("enter") + m.theme.HelpBar.Render(" confirm"),
-		m.theme.HelpKey.Render("esc") + m.theme.HelpBar.Render(" quit"),
-	}
-	hint := strings.Join(helpKeys, "  ·  ")
+	oauthHint := m.theme.Dim.Italic(true).Render("  Or run: specit auth login")
 
 	inner := lipgloss.JoinVertical(lipgloss.Left,
 		header,
 		"",
 		list,
 		"",
-		hint,
+		oauthHint,
 	)
 
-	panelWidth := clamp(48, int(0.5*float64(m.width)), 72)
-	panel := m.theme.Panel.
+	panelWidth := clamp(48, int(0.5*float64(w)), 72)
+	panelTop := renderTitledPanelTop("◈ AI Provider", m.theme.Colors.Primary, m.theme.Colors.Primary, panelWidth)
+	panelBody := m.theme.Panel.Copy().
+		BorderTop(false).
 		BorderForeground(m.theme.Colors.Primary).
-		Width(panelWidth).
+		Width(panelWidth - m.theme.Panel.GetHorizontalFrameSize()).
 		Render(inner)
+	panel := lipgloss.JoinVertical(lipgloss.Left, panelTop, panelBody)
 
-	title := m.theme.PanelTitle.Render("◈ AI Provider")
+	// Status bar
+	statusBar := renderAppStatusBar(m.theme, w, [][2]string{
+		{"↑↓", "select"},
+		{"enter", "confirm"},
+		{"esc", "quit"},
+	}, "")
 
-	composed := lipgloss.JoinVertical(lipgloss.Left, title, panel)
-	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, composed)
+	centered := lipgloss.Place(w, m.height-2, lipgloss.Center, lipgloss.Center, panel)
+
+	return lipgloss.JoinVertical(lipgloss.Left, headerBar, centered, statusBar)
 }
 
 func (m *ProviderModel) renderProvider(idx int, p providerInfo) string {
@@ -151,16 +160,16 @@ func (m *ProviderModel) renderProvider(idx int, p providerInfo) string {
 		cursor = m.theme.Primary.Render(" ▸ ")
 	}
 
-	// Availability bullet.
+	// Availability bullet with ◆/◇ instead of ●/○.
 	var bullet string
 	if p.available {
 		if selected {
-			bullet = m.theme.Primary.Render("●")
+			bullet = m.theme.Primary.Render("◆")
 		} else {
-			bullet = m.theme.Success.Render("●")
+			bullet = m.theme.Success.Render("◆")
 		}
 	} else {
-		bullet = m.theme.Dim.Render("○")
+		bullet = m.theme.Dim.Render("◇")
 	}
 
 	// Provider display name.
@@ -182,11 +191,22 @@ func (m *ProviderModel) renderProvider(idx int, p providerInfo) string {
 		styledSource = m.theme.Dim.Render(p.detected.Source)
 	}
 
-	return cursor + bullet + "  " + styledName + "    " + styledSource
+	row := cursor + bullet + "  " + styledName + "    " + styledSource
+
+	// Highlight entire row with subtle background tint when selected.
+	if selected && p.available {
+		row = lipgloss.NewStyle().Background(m.theme.Colors.Surface).Render(row)
+	}
+
+	return row
 }
 
 func (m *ProviderModel) viewNoProviders() string {
-	title := m.theme.Warning.Render("No AI providers detected")
+	w := m.width
+
+	headerBar := renderAppHeaderBar(m.theme, w, "No Providers")
+
+	title := m.theme.Warning.Render("◇ No AI providers detected")
 
 	body := lipgloss.JoinVertical(lipgloss.Left,
 		m.theme.Body.Render("Set one of these environment variables to get started:"),
@@ -198,18 +218,29 @@ func (m *ProviderModel) viewNoProviders() string {
 		"",
 		m.theme.Dim.Render("  ollama serve"),
 		"",
-		m.theme.Dim.Render("Press q to quit"),
+		m.theme.Body.Render("Or log in via OAuth:"),
+		"",
+		m.theme.Dim.Render("  specit auth login"),
 	)
 
 	inner := lipgloss.JoinVertical(lipgloss.Left, title, "", body)
 
-	panelWidth := clamp(48, int(0.5*float64(m.width)), 72)
-	panel := m.theme.Panel.
+	panelWidth := clamp(48, int(0.5*float64(w)), 72)
+	panelTop := renderTitledPanelTop("Setup Required", m.theme.Colors.Warning, m.theme.Colors.Warning, panelWidth)
+	panelBody := m.theme.Panel.Copy().
+		BorderTop(false).
 		BorderForeground(m.theme.Colors.Warning).
-		Width(panelWidth).
+		Width(panelWidth - m.theme.Panel.GetHorizontalFrameSize()).
 		Render(inner)
+	panel := lipgloss.JoinVertical(lipgloss.Left, panelTop, panelBody)
 
-	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, panel)
+	statusBar := renderAppStatusBar(m.theme, w, [][2]string{
+		{"q", "quit"},
+	}, "")
+
+	centered := lipgloss.Place(w, m.height-2, lipgloss.Center, lipgloss.Center, panel)
+
+	return lipgloss.JoinVertical(lipgloss.Left, headerBar, centered, statusBar)
 }
 
 // ---------------------------------------------------------------------------
@@ -233,47 +264,17 @@ func (m *ProviderModel) moveCursor(dir int) {
 // Provider detection
 // ---------------------------------------------------------------------------
 
-// detectProviders checks the system for available AI providers by inspecting
-// environment variables. This is fast and non-blocking.
+// detectProviders uses the centralized ai.DetectProviders and wraps results
+// as providerInfo with availability status.
 func detectProviders() []providerInfo {
-	var providers []providerInfo
-
-	// OpenAI
-	openaiKey := os.Getenv("OPENAI_API_KEY")
-	providers = append(providers, providerInfo{
-		detected: ai.DetectedProvider{
-			Provider: ai.ProviderOpenAI,
-			Source:   "OPENAI_API_KEY",
-			Models:   []string{"gpt-4o"},
-		},
-		available: openaiKey != "",
-	})
-
-	// Anthropic
-	anthropicKey := os.Getenv("ANTHROPIC_API_KEY")
-	providers = append(providers, providerInfo{
-		detected: ai.DetectedProvider{
-			Provider: ai.ProviderAnthropic,
-			Source:   "ANTHROPIC_API_KEY",
-			Models:   []string{"claude-sonnet-4-20250514"},
-		},
-		available: anthropicKey != "",
-	})
-
-	// Ollama — check OLLAMA_HOST env var as a proxy for availability.
-	ollamaHost := os.Getenv("OLLAMA_HOST")
-	ollamaSource := "not running"
-	if ollamaHost != "" {
-		ollamaSource = "OLLAMA_HOST"
+	detected := ai.DetectProviders(context.Background())
+	providers := make([]providerInfo, 0, len(detected))
+	for _, d := range detected {
+		providers = append(providers, providerInfo{
+			detected:  d,
+			available: true,
+		})
 	}
-	providers = append(providers, providerInfo{
-		detected: ai.DetectedProvider{
-			Provider: ai.ProviderOllama,
-			Source:   ollamaSource,
-		},
-		available: ollamaHost != "",
-	})
-
 	return providers
 }
 
@@ -286,6 +287,12 @@ func providerDisplayName(p ai.Provider) string {
 		return "Anthropic (Claude)"
 	case ai.ProviderOllama:
 		return "Ollama (Local)"
+	case ai.ProviderCopilot:
+		return "GitHub Copilot"
+	case ai.ProviderGeminiCLI:
+		return "Google Gemini CLI"
+	case ai.ProviderOpenAICodex:
+		return "OpenAI Codex (ChatGPT Plus)"
 	default:
 		return string(p)
 	}

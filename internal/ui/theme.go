@@ -1,7 +1,11 @@
 // Package ui implements the SpecIt terminal user interface using the Charm ecosystem.
 package ui
 
-import "github.com/charmbracelet/lipgloss"
+import (
+	"strings"
+
+	"github.com/charmbracelet/lipgloss"
+)
 
 // ThemeColors holds raw color values for the "Obsidian Ember" palette.
 // Deep blue-tinted darks with warm amber-gold accents.
@@ -77,6 +81,21 @@ type Theme struct {
 
 	// Streaming indicator
 	StreamingDot lipgloss.Style
+
+	// Header/status bar
+	HeaderBar    lipgloss.Style
+	HeaderTitle  lipgloss.Style
+	StatusBar    lipgloss.Style
+
+	// Chat bubbles
+	ChatBubbleQ lipgloss.Style
+	ChatBubbleA lipgloss.Style
+
+	// Visual separators
+	Separator lipgloss.Style
+
+	// Preview panel (different border color)
+	PreviewPanel lipgloss.Style
 }
 
 // DefaultTheme returns the "Obsidian Ember" theme —
@@ -208,7 +227,7 @@ func DefaultTheme() Theme {
 		FocusedBorder: lipgloss.NewStyle().
 			BorderStyle(lipgloss.RoundedBorder()).
 			BorderForeground(c.Primary).
-			Padding(1, 2),
+			Padding(0, 1),
 
 		// ── Chat styling ────────────────────────────────────────
 		ChatQuestion: lipgloss.NewStyle().
@@ -222,5 +241,98 @@ func DefaultTheme() Theme {
 		StreamingDot: lipgloss.NewStyle().
 			Bold(true).
 			Foreground(c.Primary),
+
+		// ── Header/status bar ────────────────────────────────────
+		HeaderBar: lipgloss.NewStyle().
+			Background(c.Surface),
+
+		HeaderTitle: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(c.Primary).
+			Background(c.Surface),
+
+		StatusBar: lipgloss.NewStyle().
+			Background(c.Surface).
+			Foreground(c.Dim),
+
+		// ── Chat bubbles ────────────────────────────────────────
+		ChatBubbleQ: lipgloss.NewStyle().
+			Foreground(c.Accent).
+			Bold(true),
+
+		ChatBubbleA: lipgloss.NewStyle().
+			Foreground(c.Dim),
+
+		// ── Visual separators ────────────────────────────────────
+		Separator: lipgloss.NewStyle().
+			Foreground(c.Border),
+
+		// ── Preview panel ────────────────────────────────────────
+		PreviewPanel: lipgloss.NewStyle().
+			BorderStyle(lipgloss.RoundedBorder()).
+			BorderForeground(c.Muted).
+			Padding(1, 2),
 	}
+}
+
+
+// ── Bar rendering helpers ────────────────────────────────────────────
+
+// barText renders text with explicit foreground and surface background.
+func barText(t Theme, fg lipgloss.Color, bold bool, text string) string {
+	s := lipgloss.NewStyle().Foreground(fg).Background(t.Colors.Surface)
+	if bold {
+		s = s.Bold(true)
+	}
+	return s.Render(text)
+}
+
+// barPad renders n spaces with the surface background.
+func barPad(t Theme, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return lipgloss.NewStyle().Background(t.Colors.Surface).Render(strings.Repeat(" ", n))
+}
+
+// renderAppHeaderBar renders the SpecIt header bar with brand left and info right.
+func renderAppHeaderBar(t Theme, width int, rightText string) string {
+	left := barText(t, t.Colors.Primary, true, " ◈ SpecIt")
+	right := barText(t, t.Colors.Secondary, false, rightText+" ")
+	leftW := lipgloss.Width(left)
+	rightW := lipgloss.Width(right)
+	gap := max(0, width-leftW-rightW)
+	return left + barPad(t, gap) + right
+}
+
+// renderAppStatusBar renders the SpecIt status bar with help keys left and info right.
+func renderAppStatusBar(t Theme, width int, helpPairs [][2]string, rightText string) string {
+	parts := make([]string, len(helpPairs))
+	for i, pair := range helpPairs {
+		parts[i] = barText(t, t.Colors.Primary, true, pair[0]) +
+			barText(t, t.Colors.Dim, false, " "+pair[1])
+	}
+	dot := barText(t, t.Colors.Muted, false, " · ")
+	left := barPad(t, 1) + strings.Join(parts, dot)
+	var right string
+	if rightText != "" {
+		right = barText(t, t.Colors.Dim, false, rightText+" ") + barText(t, t.Colors.Primary, true, "◈ ")
+	} else {
+		right = barText(t, t.Colors.Primary, true, "◈ ")
+	}
+	leftW := lipgloss.Width(left)
+	rightW := lipgloss.Width(right)
+	gap := max(0, width-leftW-rightW)
+	return left + barPad(t, gap) + right
+}
+
+// renderTitledPanelTop renders a titled top border line: ╭─ Title ─────╮
+func renderTitledPanelTop(title string, titleColor, borderColor lipgloss.Color, totalWidth int) string {
+	styledTitle := lipgloss.NewStyle().Bold(true).Foreground(titleColor).Render(title)
+	titleVisLen := lipgloss.Width(styledTitle)
+	borderStyle := lipgloss.NewStyle().Foreground(borderColor)
+	leftPart := borderStyle.Render("╭─ ")
+	rightPadLen := max(0, totalWidth-3-titleVisLen-2)
+	rightPart := borderStyle.Render(" " + strings.Repeat("─", rightPadLen) + "╮")
+	return leftPart + styledTitle + rightPart
 }
