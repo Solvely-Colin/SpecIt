@@ -30,6 +30,28 @@ func NewAnthropicClient(apiKey string) *AnthropicClient {
 	}
 }
 
+// NewAnthropicClientWithOAuth creates an Anthropic client using a Bearer token
+// (OAuth access token) instead of an API key.
+//
+// Two workarounds are needed:
+//  1. anthropic.NewClient always calls DefaultClientOptions() which reads
+//     ANTHROPIC_API_KEY from the environment and sets X-Api-Key. We delete
+//     that header so the API only sees the Authorization: Bearer header.
+//  2. Anthropic's Messages API requires the beta header
+//     "anthropic-beta: oauth-2025-04-20" to accept OAuth Bearer tokens.
+func NewAnthropicClientWithOAuth(token string) *AnthropicClient {
+	client := anthropic.NewClient(
+		option.WithAuthToken(token),
+		option.WithHeaderDel("X-Api-Key"),
+		option.WithHeader("anthropic-beta", "oauth-2025-04-20"),
+	)
+	return &AnthropicClient{
+		apiKey: token,
+		client: client,
+		model:  defaultAnthropicModel,
+	}
+}
+
 func (c *AnthropicClient) Chat(ctx context.Context, req Request) (string, error) {
 	if c.apiKey == "" {
 		return "", ErrInvalidAPIKey

@@ -27,6 +27,21 @@ func NewOpenAIClient(apiKey string) *OpenAIClient {
 	}
 }
 
+// NewOpenAIClientWithBaseURL creates an OpenAI client with a custom base URL.
+// Used for OpenAI-compatible APIs like GitHub Copilot.
+func NewOpenAIClientWithBaseURL(apiKey, baseURL string) *OpenAIClient {
+	opts := []option.RequestOption{option.WithAPIKey(apiKey)}
+	if baseURL != "" {
+		opts = append(opts, option.WithBaseURL(baseURL))
+	}
+	client := openai.NewClient(opts...)
+	return &OpenAIClient{
+		apiKey: apiKey,
+		client: client,
+		model:  defaultOpenAIModel,
+	}
+}
+
 func (c *OpenAIClient) Chat(ctx context.Context, req Request) (string, error) {
 	if c.apiKey == "" {
 		return "", ErrInvalidAPIKey

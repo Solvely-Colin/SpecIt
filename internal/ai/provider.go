@@ -10,9 +10,12 @@ import (
 type Provider string
 
 const (
-	ProviderOpenAI    Provider = "openai"
-	ProviderAnthropic Provider = "anthropic"
-	ProviderOllama    Provider = "ollama"
+	ProviderOpenAI      Provider = "openai"
+	ProviderAnthropic   Provider = "anthropic"
+	ProviderOllama      Provider = "ollama"
+	ProviderCopilot     Provider = "github-copilot"
+	ProviderGeminiCLI   Provider = "google-gemini-cli"
+	ProviderOpenAICodex Provider = "openai-codex"
 )
 
 // Message is a single message in a conversation.
@@ -69,9 +72,13 @@ type Client interface {
 
 // DetectedProvider holds info about an available LLM provider found on the system.
 type DetectedProvider struct {
-	Provider Provider
-	Source   string // e.g., "OPENAI_API_KEY env var", "~/.config/ollama"
-	Models   []string
+	Provider  Provider
+	Source    string // e.g., "OPENAI_API_KEY env var", "OAuth token"
+	Models    []string
+	AuthType  string // "api_key" or "oauth"
+	APIKey    string // Resolved API key or OAuth access token
+	BaseURL   string // Custom base URL (e.g., for Copilot proxy)
+	AccountID string // Account ID (e.g., for OpenAI Codex)
 }
 
 // Common errors.
