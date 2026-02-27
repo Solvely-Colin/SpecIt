@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/bubbles/progress"
+	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
@@ -67,8 +68,10 @@ type InterviewModel struct {
 
 	chat     []chatEntry
 	history  viewport.Model
+	preview  viewport.Model
 	input    textinput.Model
 	progress progress.Model
+	spinner  spinner.Model
 
 	savedSpec bool
 	saveErr   error
@@ -82,8 +85,13 @@ func NewInterviewModel(t Theme, w, h int, client ai.Client, detected *detect.Det
 	in.Width = max(24, w/2)
 
 	vp := viewport.New(max(24, w/2), max(8, h/3))
+	pv := viewport.New(max(20, w/3), max(8, h-6))
 
 	prog := progress.New(progress.WithDefaultGradient())
+
+	sp := spinner.New()
+	sp.Spinner = spinner.Dot
+	sp.Style = t.StreamingDot
 
 	m := &InterviewModel{
 		theme:    t,
@@ -95,7 +103,9 @@ func NewInterviewModel(t Theme, w, h int, client ai.Client, detected *detect.Det
 		mode:     modeScripted,
 		input:    in,
 		history:  vp,
+		preview:  pv,
 		progress: prog,
+		spinner:  sp,
 	}
 	m.sections = m.engine.Sections()
 	if detected != nil {
@@ -106,10 +116,10 @@ func NewInterviewModel(t Theme, w, h int, client ai.Client, detected *detect.Det
 	return m
 }
 
-func (m *InterviewModel) Init() tea.Cmd { return nil }
+func (m *InterviewModel) Init() tea.Cmd { return m.spinner.Tick }
 
 func (m *InterviewModel) Update(msg tea.Msg) (ScreenModel, tea.Cmd) {
-	cmds := make([]tea.Cmd, 0, 2)
+	cmds := make([]tea.Cmd, 0, 4)
 
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -158,6 +168,11 @@ func (m *InterviewModel) Update(msg tea.Msg) (ScreenModel, tea.Cmd) {
 	case aiStreamClosedMsg:
 		return m, nil
 
+	case spinner.TickMsg:
+		var cmd tea.Cmd
+		m.spinner, cmd = m.spinner.Update(msg)
+		cmds = append(cmds, cmd)
+
 	case tea.KeyMsg:
 		switch msg.String() {
 		case "enter":
@@ -182,6 +197,8 @@ func (m *InterviewModel) Update(msg tea.Msg) (ScreenModel, tea.Cmd) {
 	cmds = append(cmds, cmd)
 	m.history, cmd = m.history.Update(msg)
 	cmds = append(cmds, cmd)
+	m.preview, cmd = m.preview.Update(msg)
+	cmds = append(cmds, cmd)
 
 	return m, tea.Batch(cmds...)
 }
@@ -191,13 +208,21 @@ func (m *InterviewModel) View() string {
 		return ""
 	}
 
-	leftPanelWidth := max(44, int(float64(m.width)*0.65))
-	rightPanelWidth := max(28, m.width-leftPanelWidth)
+	w := m.width
+	h := m.height
+	panelHeight := max(12, h-2)
+	hFrame := m.theme.Panel.GetHorizontalFrameSize()
 
-	left := m.theme.Panel.Width(leftPanelWidth - 4).Height(max(12, m.height-2)).Render(m.renderInterviewPane(leftPanelWidth - 8))
-	right := m.theme.Panel.Width(rightPanelWidth - 4).Height(max(12, m.height-2)).Render(m.renderPreviewPane(rightPanelWidth - 8))
+	leftPanelWidth := clamp(52, int(float64(w)*0.6), 100)
+	rightPanelWidth := clamp(30, w-leftPanelWidth-1, 60)
+	innerLeft := max(24, leftPanelWidth-hFrame)
+	innerRight := max(20, rightPanelWidth-hFrame)
 
-	return lipgloss.JoinHorizontal(lipgloss.Top, left, right)
+	left := m.theme.Panel.Width(leftPanelWidth - hFrame).Height(panelHeight).Render(m.renderInterviewPane(innerLeft))
+	right := m.theme.Panel.Width(rightPanelWidth - hFrame).Height(panelHeight).Render(m.renderPreviewPane(innerRight))
+	gap := lipgloss.NewStyle().Width(1).Render(" ")
+
+	return lipgloss.JoinHorizontal(lipgloss.Top, left, gap, right)
 }
 
 func (m *InterviewModel) handleSubmit(answer string) tea.Cmd {
@@ -347,14 +372,26 @@ func (m *InterviewModel) updateLayout(w, h int) {
 	m.width = w
 	m.height = h
 
-	leftPanelWidth := max(44, int(float64(w)*0.65))
-	innerWidth := max(24, leftPanelWidth-12)
-	m.input.Width = innerWidth - 2
+	hFrame := m.theme.Panel.GetHorizontalFrameSize()
+	vFrame := m.theme.Panel.GetVerticalFrameSize()
+
+	leftPanelWidth := clamp(52, int(float64(w)*0.6), 100)
+	rightPanelWidth := clamp(30, w-leftPanelWidth-1, 60)
+	innerWidth := max(24, leftPanelWidth-hFrame)
+	rightInnerWidth := max(20, rightPanelWidth-hFrame)
+
+	m.input.Width = max(20, innerWidth-4)
 
 	m.history.Width = innerWidth
-	m.history.Height = max(8, h-22)
+	// Chrome: header(3) + progress(1) + desc(1) + gaps(3) + question(3) + input(3) + helpbar(1) = 15
+	chrome := 15
+	vpHeight := max(4, h-vFrame-chrome)
+	m.history.Height = vpHeight
 
-	m.progress.Width = max(10, innerWidth-2)
+	m.preview.Width = rightInnerWidth
+	m.preview.Height = max(8, h-vFrame-4)
+
+	m.progress.Width = min(50, max(10, innerWidth-2))
 }
 
 func (m *InterviewModel) refreshHistory() {
@@ -363,12 +400,13 @@ func (m *InterviewModel) refreshHistory() {
 		return
 	}
 
+	wrapStyle := lipgloss.NewStyle().Width(m.history.Width)
 	lines := make([]string, 0, len(m.chat)*2)
 	for _, entry := range m.chat {
 		if entry.question {
-			lines = append(lines, m.theme.Accent.Render("Q: "+entry.text))
+			lines = append(lines, wrapStyle.Render(m.theme.ChatQuestion.Render("Q: "+entry.text)))
 		} else {
-			lines = append(lines, m.theme.Body.Render("A: "+entry.text))
+			lines = append(lines, wrapStyle.Render(m.theme.ChatAnswer.Render("A: "+entry.text)))
 		}
 		lines = append(lines, "")
 	}
@@ -395,6 +433,13 @@ func (m *InterviewModel) renderInterviewPane(width int) string {
 	questionBlock := m.renderCurrentQuestion(width)
 	inputBlock := m.renderInputBlock()
 
+	helpKeys := []string{
+		m.theme.HelpKey.Render("enter") + m.theme.HelpBar.Render(" submit"),
+		m.theme.HelpKey.Render("↑↓") + m.theme.HelpBar.Render(" scroll"),
+		m.theme.HelpKey.Render("esc") + m.theme.HelpBar.Render(" quit"),
+	}
+	helpBar := strings.Join(helpKeys, "  ·  ")
+
 	return lipgloss.JoinVertical(lipgloss.Left,
 		head,
 		bar,
@@ -405,6 +450,8 @@ func (m *InterviewModel) renderInterviewPane(width int) string {
 		questionBlock,
 		"",
 		inputBlock,
+		"",
+		helpBar,
 	)
 }
 
@@ -481,7 +528,7 @@ func (m *InterviewModel) renderCurrentQuestion(width int) string {
 
 func (m *InterviewModel) renderInputBlock() string {
 	if m.mode == modeStreamingFollowUp || m.mode == modeStreamingDepth {
-		return m.theme.Dim.Render("Thinking...")
+		return m.spinner.View() + m.theme.Dim.Render(" Thinking...")
 	}
 	if m.mode == modeComplete {
 		if m.savedSpec {
@@ -493,9 +540,11 @@ func (m *InterviewModel) renderInputBlock() string {
 }
 
 func (m *InterviewModel) renderPreviewPane(width int) string {
-	title := m.theme.Heading.Render("Live .spec preview")
+	title := m.theme.PanelTitle.Render("Live .spec preview")
 	content := m.previewYAML()
-	return lipgloss.JoinVertical(lipgloss.Left, title, "", lipgloss.NewStyle().MaxWidth(width).Render(content))
+	wrapStyle := lipgloss.NewStyle().Width(max(20, width))
+	m.preview.SetContent(wrapStyle.Render(content))
+	return lipgloss.JoinVertical(lipgloss.Left, title, m.preview.View())
 }
 
 func (m *InterviewModel) previewYAML() string {

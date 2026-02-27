@@ -11,6 +11,11 @@ import (
 	"github.com/Solvely-Colin/specit/internal/detect"
 )
 
+const (
+	minTermWidth  = 80
+	minTermHeight = 24
+)
+
 // ---------------------------------------------------------------------------
 // Screen state machine
 // ---------------------------------------------------------------------------
@@ -127,7 +132,24 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // View satisfies tea.Model.
 func (a *App) View() string {
+	if a.width > 0 && a.height > 0 && (a.width < minTermWidth || a.height < minTermHeight) {
+		return a.viewTooSmall()
+	}
 	return a.active.View()
+}
+
+// viewTooSmall returns a centered message when the terminal is too small.
+func (a *App) viewTooSmall() string {
+	msg := fmt.Sprintf(
+		"Terminal too small (%d×%d)\nSpecIt needs at least %d×%d\n\nResize your terminal to continue.",
+		a.width, a.height, minTermWidth, minTermHeight,
+	)
+	styled := lipgloss.NewStyle().
+		Foreground(lipgloss.Color("#f0a500")).
+		Bold(true).
+		Align(lipgloss.Center).
+		Render(msg)
+	return lipgloss.Place(a.width, a.height, lipgloss.Center, lipgloss.Center, styled)
 }
 
 // switchScreen creates the target screen's model and initialises it.

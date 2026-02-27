@@ -115,7 +115,12 @@ func (m *ProviderModel) viewProviderList() string {
 	list := strings.Join(rows, "\n")
 
 	header := m.theme.Body.Render("Found these AI providers on your system:")
-	hint := m.theme.Dim.Render("Use ↑↓ to select, Enter to confirm")
+	helpKeys := []string{
+		m.theme.HelpKey.Render("↑↓") + m.theme.HelpBar.Render(" select"),
+		m.theme.HelpKey.Render("enter") + m.theme.HelpBar.Render(" confirm"),
+		m.theme.HelpKey.Render("esc") + m.theme.HelpBar.Render(" quit"),
+	}
+	hint := strings.Join(helpKeys, "  ·  ")
 
 	inner := lipgloss.JoinVertical(lipgloss.Left,
 		header,
@@ -125,13 +130,13 @@ func (m *ProviderModel) viewProviderList() string {
 		hint,
 	)
 
-	panelWidth := min(58, m.width-4)
+	panelWidth := clamp(48, int(0.5*float64(m.width)), 72)
 	panel := m.theme.Panel.
 		BorderForeground(m.theme.Colors.Primary).
 		Width(panelWidth).
 		Render(inner)
 
-	title := m.theme.Title.Render("◈ AI Provider")
+	title := m.theme.PanelTitle.Render("◈ AI Provider")
 
 	composed := lipgloss.JoinVertical(lipgloss.Left, title, panel)
 	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, composed)
@@ -198,7 +203,7 @@ func (m *ProviderModel) viewNoProviders() string {
 
 	inner := lipgloss.JoinVertical(lipgloss.Left, title, "", body)
 
-	panelWidth := min(58, m.width-4)
+	panelWidth := clamp(48, int(0.5*float64(m.width)), 72)
 	panel := m.theme.Panel.
 		BorderForeground(m.theme.Colors.Warning).
 		Width(panelWidth).
@@ -284,4 +289,15 @@ func providerDisplayName(p ai.Provider) string {
 	default:
 		return string(p)
 	}
+}
+
+// clamp returns v clamped to the range [lo, hi].
+func clamp(lo, v, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
 }

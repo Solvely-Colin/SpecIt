@@ -60,14 +60,31 @@ type Theme struct {
 
 	// Section
 	SectionHeader lipgloss.Style
+
+	// Help bar
+	HelpBar lipgloss.Style
+	HelpKey lipgloss.Style
+
+	// Panel titles
+	PanelTitle lipgloss.Style
+
+	// Focus indicators
+	FocusedBorder lipgloss.Style
+
+	// Chat styling
+	ChatQuestion lipgloss.Style
+	ChatAnswer   lipgloss.Style
+
+	// Streaming indicator
+	StreamingDot lipgloss.Style
 }
 
 // DefaultTheme returns the "Obsidian Ember" theme —
 // deep blue-tinted darks with warm amber-gold accents.
 func DefaultTheme() Theme {
 	c := ThemeColors{
-		Bg:        lipgloss.Color("#0d0d12"),
-		Surface:   lipgloss.Color("#161625"),
+		Bg:        lipgloss.Color("#1a1b2e"),
+		Surface:   lipgloss.Color("#232438"),
 		Primary:   lipgloss.Color("#f0a500"),
 		Secondary: lipgloss.Color("#9d7cff"),
 		Accent:    lipgloss.Color("#ff6b6b"),
@@ -75,9 +92,9 @@ func DefaultTheme() Theme {
 		Error:     lipgloss.Color("#f43f5e"),
 		Warning:   lipgloss.Color("#fbbf24"),
 		Text:      lipgloss.Color("#f5f0eb"),
-		Dim:       lipgloss.Color("#7a7a8a"),
-		Border:    lipgloss.Color("#2a2a3a"),
-		Muted:     lipgloss.Color("#4a4a5a"),
+		Dim:       lipgloss.Color("#8889a0"),
+		Border:    lipgloss.Color("#3d3e56"),
+		Muted:     lipgloss.Color("#5a5b6e"),
 	}
 
 	return Theme{
@@ -142,7 +159,7 @@ func DefaultTheme() Theme {
 		InputField: lipgloss.NewStyle().
 			BorderStyle(lipgloss.RoundedBorder()).
 			BorderForeground(c.Muted).
-			Padding(0, 1).
+			Padding(1, 2).
 			Foreground(c.Text),
 
 		InputLabel: lipgloss.NewStyle().
@@ -171,6 +188,39 @@ func DefaultTheme() Theme {
 			BorderStyle(lipgloss.NormalBorder()).
 			BorderBottom(true).
 			BorderForeground(c.Border).
+			PaddingTop(1).
 			PaddingBottom(1),
+		// ── Help bar ────────────────────────────────────────────
+		HelpBar: lipgloss.NewStyle().
+			Foreground(c.Dim),
+
+		HelpKey: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(c.Primary),
+
+		// ── Panel titles ────────────────────────────────────────
+		PanelTitle: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(c.Text).
+			PaddingBottom(1),
+
+		// ── Focus indicators ────────────────────────────────────
+		FocusedBorder: lipgloss.NewStyle().
+			BorderStyle(lipgloss.RoundedBorder()).
+			BorderForeground(c.Primary).
+			Padding(1, 2),
+
+		// ── Chat styling ────────────────────────────────────────
+		ChatQuestion: lipgloss.NewStyle().
+			Foreground(c.Accent).
+			Bold(true),
+
+		ChatAnswer: lipgloss.NewStyle().
+			Foreground(c.Text),
+
+		// ── Streaming indicator ──────────────────────────────────
+		StreamingDot: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(c.Primary),
 	}
 }

@@ -178,11 +178,11 @@ func (m *SplashModel) advance() tea.Cmd {
 func (m *SplashModel) renderTagline() string {
 	// Progressively brighter grays for the fade-in effect.
 	fadeColors := []lipgloss.Color{
-		lipgloss.Color("#2a2a3a"),
-		lipgloss.Color("#4a4a5a"),
-		lipgloss.Color("#6a6a7a"),
-		lipgloss.Color("#8a8a9a"),
-		lipgloss.Color("#aaaaba"),
+		lipgloss.Color("#3d3e56"),
+		lipgloss.Color("#5a5b6e"),
+		lipgloss.Color("#7778a0"),
+		lipgloss.Color("#8889a0"),
+		lipgloss.Color("#b0b1c8"),
 	}
 	idx := m.taglinePhase - 1
 	if idx >= len(fadeColors) {
