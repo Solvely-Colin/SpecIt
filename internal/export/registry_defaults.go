@@ -5,5 +5,8 @@ func DefaultRegistry() *Registry {
 	r.Register(NewAgentsExporter())
 	r.Register(NewClaudeExporter())
 	r.Register(NewCursorExporter())
+	r.Register(NewWindsurfExporter())
+	r.Register(NewClineExporter())
+	r.Register(NewCopilotExporter())
 	return r
 }
