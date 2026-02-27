@@ -1,0 +1,88 @@
+version: 2
+
+project_name: specit
+
+before:
+  hooks:
+    - go mod tidy
+    - go mod download
+
+builds:
+  - id: specit
+    main: .
+    binary: specit
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+      - -X github.com/Solvely-Colin/specit/cmd.version={{.Version}}
+      - -X github.com/Solvely-Colin/specit/cmd.commit={{.Commit}}
+      - -X github.com/Solvely-Colin/specit/cmd.buildDate={{.Date}}
+
+archives:
+  - id: specit-archive
+    builds:
+      - specit
+    name_template: "specit_{{.Os}}_{{.Arch}}"
+    format_overrides:
+      - goos: windows
+        format: zip
+    files:
+      - README.md
+      - LICENSE
+
+changelog:
+  sort: asc
+  groups:
+    - title: Features
+      regexp: '^.*?feat(\(.+\))?!?:.+$'
+      order: 0
+    - title: Fixes
+      regexp: '^.*?fix(\(.+\))?!?:.+$'
+      order: 1
+    - title: Documentation
+      regexp: '^.*?docs(\(.+\))?!?:.+$'
+      order: 2
+    - title: Performance
+      regexp: '^.*?perf(\(.+\))?!?:.+$'
+      order: 3
+    - title: Refactoring
+      regexp: '^.*?refactor(\(.+\))?!?:.+$'
+      order: 4
+    - title: Tests
+      regexp: '^.*?test(\(.+\))?!?:.+$'
+      order: 5
+    - title: Other
+      order: 999
+  filters:
+    exclude:
+      - '^chore'
+      - '^ci'
+      - Merge pull request
+      - Merge branch
+
+release:
+  github:
+    owner: Solvely-Colin
+    name: specit
+  draft: false
+  prerelease: auto
+
+# Homebrew tap configuration (commented out for future use)
+# brews:
+#   - repository:
+#       owner: Solvely-Colin
+#       name: homebrew-specit
+#     commit_author:
+#       name: goreleaserbot
+#       email: bot@goreleaser.com
+#     homepage: https://github.com/Solvely-Colin/specit
+#     description: "SpecIt - Go CLI tool"
+#     license: MIT

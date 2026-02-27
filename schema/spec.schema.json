@@ -1,0 +1,451 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Solvely-Colin/specit/schema/spec.schema.json",
+  "title": "SpecIt .spec file",
+  "description": "Schema for SpecIt .spec YAML files.",
+  "type": "object",
+  "required": ["version", "project"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "type": "string",
+      "description": "Spec format version (for example, 1.0)."
+    },
+    "project": {
+      "$ref": "#/$defs/project",
+      "description": "High-level project identity and intent."
+    },
+    "domain": {
+      "$ref": "#/$defs/domain",
+      "description": "Business context and terminology."
+    },
+    "architecture": {
+      "$ref": "#/$defs/architecture",
+      "description": "Architecture patterns, structure, and boundaries."
+    },
+    "stack": {
+      "$ref": "#/$defs/stack",
+      "description": "Technology choices for the project."
+    },
+    "style": {
+      "$ref": "#/$defs/style",
+      "description": "Coding and formatting conventions."
+    },
+    "constraints": {
+      "$ref": "#/$defs/constraints",
+      "description": "Rules and guardrails that should be enforced."
+    },
+    "phases": {
+      "type": "array",
+      "description": "Optional ordered build plan.",
+      "items": {
+        "$ref": "#/$defs/phase"
+      }
+    },
+    "agents": {
+      "$ref": "#/$defs/agents",
+      "description": "Optional multi-agent ownership and coordination rules."
+    },
+    "extensions": {
+      "type": "object",
+      "description": "Plugin-defined or tool-specific extension sections.",
+      "additionalProperties": true
+    }
+  },
+  "$defs": {
+    "project": {
+      "type": "object",
+      "description": "Project identity, intent, and boundaries.",
+      "required": ["name", "description"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Project name."
+        },
+        "description": {
+          "type": "string",
+          "description": "Short summary of the project purpose."
+        },
+        "goals": {
+          "type": "array",
+          "description": "Outcomes the project should achieve.",
+          "items": {
+            "type": "string",
+            "description": "A project goal."
+          }
+        },
+        "non_goals": {
+          "type": "array",
+          "description": "Items explicitly out of scope.",
+          "items": {
+            "type": "string",
+            "description": "A project non-goal."
+          }
+        }
+      }
+    },
+    "domain": {
+      "type": "object",
+      "description": "Business context and terminology.",
+      "additionalProperties": false,
+      "properties": {
+        "context": {
+          "type": "string",
+          "description": "Narrative background for the business/problem domain."
+        },
+        "concepts": {
+          "type": "array",
+          "description": "Named domain concepts relevant to implementation.",
+          "items": {
+            "$ref": "#/$defs/concept"
+          }
+        },
+        "terminology": {
+          "type": "object",
+          "description": "Glossary of domain terms and definitions.",
+          "additionalProperties": {
+            "type": "string",
+            "description": "Term definition."
+          }
+        }
+      }
+    },
+    "concept": {
+      "type": "object",
+      "description": "Named domain concept.",
+      "required": ["name", "description"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Concept name."
+        },
+        "description": {
+          "type": "string",
+          "description": "Concept definition or explanation."
+        }
+      }
+    },
+    "architecture": {
+      "type": "object",
+      "description": "Architecture patterns and boundaries.",
+      "additionalProperties": false,
+      "properties": {
+        "patterns": {
+          "type": "array",
+          "description": "Architectural patterns in use.",
+          "items": {
+            "type": "string",
+            "description": "An architecture pattern."
+          }
+        },
+        "structure": {
+          "type": "string",
+          "description": "High-level codebase or repository structure."
+        },
+        "modules": {
+          "type": "array",
+          "description": "Logical module boundaries in the codebase.",
+          "items": {
+            "$ref": "#/$defs/module"
+          }
+        },
+        "services": {
+          "type": "array",
+          "description": "Deployable units and service boundaries.",
+          "items": {
+            "$ref": "#/$defs/service"
+          }
+        },
+        "data_flow": {
+          "type": "string",
+          "description": "Narrative of major data flow through the system."
+        }
+      }
+    },
+    "module": {
+      "type": "object",
+      "description": "Logical code module.",
+      "required": ["name", "path"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Module name."
+        },
+        "path": {
+          "type": "string",
+          "description": "Filesystem path for the module."
+        },
+        "description": {
+          "type": "string",
+          "description": "Module purpose and scope."
+        },
+        "depends_on": {
+          "type": "array",
+          "description": "Other modules this module depends on.",
+          "items": {
+            "type": "string",
+            "description": "A module dependency name."
+          }
+        }
+      }
+    },
+    "service": {
+      "type": "object",
+      "description": "Distinct deployable service.",
+      "required": ["name", "path"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Service name."
+        },
+        "path": {
+          "type": "string",
+          "description": "Filesystem path for the service."
+        },
+        "description": {
+          "type": "string",
+          "description": "Service responsibility summary."
+        },
+        "stack": {
+          "$ref": "#/$defs/stack",
+          "description": "Service-specific technology stack override."
+        }
+      }
+    },
+    "stack": {
+      "type": "object",
+      "description": "Technology and delivery choices.",
+      "additionalProperties": false,
+      "properties": {
+        "languages": {
+          "type": "array",
+          "description": "Programming languages used.",
+          "items": {
+            "type": "string",
+            "description": "A programming language."
+          }
+        },
+        "frameworks": {
+          "type": "array",
+          "description": "Frameworks and major libraries.",
+          "items": {
+            "type": "string",
+            "description": "A framework or library."
+          }
+        },
+        "databases": {
+          "type": "array",
+          "description": "Databases or data stores used.",
+          "items": {
+            "type": "string",
+            "description": "A database or data store."
+          }
+        },
+        "infrastructure": {
+          "type": "array",
+          "description": "Infrastructure services or platforms.",
+          "items": {
+            "type": "string",
+            "description": "An infrastructure component."
+          }
+        },
+        "package_manager": {
+          "type": "string",
+          "description": "Primary package manager."
+        },
+        "build_tools": {
+          "type": "array",
+          "description": "Build and automation tools.",
+          "items": {
+            "type": "string",
+            "description": "A build tool."
+          }
+        },
+        "deployment": {
+          "type": "string",
+          "description": "Deployment approach or platform."
+        }
+      }
+    },
+    "style": {
+      "type": "object",
+      "description": "Coding style and formatting preferences.",
+      "additionalProperties": false,
+      "properties": {
+        "formatting": {
+          "type": "object",
+          "description": "Formatting conventions by key.",
+          "additionalProperties": {
+            "type": "string",
+            "description": "Formatting convention value."
+          }
+        },
+        "naming": {
+          "type": "object",
+          "description": "Naming conventions by category.",
+          "additionalProperties": {
+            "type": "string",
+            "description": "Naming convention value."
+          }
+        },
+        "file_organization": {
+          "type": "array",
+          "description": "Guidelines for organizing files.",
+          "items": {
+            "type": "string",
+            "description": "A file organization guideline."
+          }
+        },
+        "import_ordering": {
+          "type": "string",
+          "description": "Expected import ordering rule."
+        },
+        "patterns": {
+          "type": "array",
+          "description": "Preferred implementation patterns.",
+          "items": {
+            "type": "string",
+            "description": "A preferred coding pattern."
+          }
+        }
+      }
+    },
+    "constraints": {
+      "type": "object",
+      "description": "Rules that should always or never be followed.",
+      "additionalProperties": false,
+      "properties": {
+        "always": {
+          "type": "array",
+          "description": "Practices that must always be followed.",
+          "items": {
+            "type": "string",
+            "description": "An always constraint."
+          }
+        },
+        "never": {
+          "type": "array",
+          "description": "Practices that must never be used.",
+          "items": {
+            "type": "string",
+            "description": "A never constraint."
+          }
+        },
+        "security": {
+          "type": "array",
+          "description": "Security requirements.",
+          "items": {
+            "type": "string",
+            "description": "A security requirement."
+          }
+        },
+        "performance": {
+          "type": "array",
+          "description": "Performance requirements.",
+          "items": {
+            "type": "string",
+            "description": "A performance requirement."
+          }
+        },
+        "accessibility": {
+          "type": "array",
+          "description": "Accessibility requirements.",
+          "items": {
+            "type": "string",
+            "description": "An accessibility requirement."
+          }
+        },
+        "custom": {
+          "type": "object",
+          "description": "Custom named constraints.",
+          "additionalProperties": {
+            "type": "string",
+            "description": "Constraint description."
+          }
+        }
+      }
+    },
+    "phase": {
+      "type": "object",
+      "description": "Ordered milestone in the build plan.",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Phase name."
+        },
+        "description": {
+          "type": "string",
+          "description": "Phase summary."
+        },
+        "tasks": {
+          "type": "array",
+          "description": "Tasks in this phase.",
+          "items": {
+            "type": "string",
+            "description": "A phase task."
+          }
+        },
+        "status": {
+          "type": "string",
+          "description": "Current phase status."
+        }
+      }
+    },
+    "agents": {
+      "type": "object",
+      "description": "Multi-agent ownership and coordination definitions.",
+      "additionalProperties": false,
+      "properties": {
+        "boundaries": {
+          "type": "array",
+          "description": "Ownership boundaries per agent.",
+          "items": {
+            "$ref": "#/$defs/agentBoundary"
+          }
+        },
+        "rules": {
+          "type": "array",
+          "description": "Cross-agent coordination rules.",
+          "items": {
+            "type": "string",
+            "description": "An agent coordination rule."
+          }
+        }
+      }
+    },
+    "agentBoundary": {
+      "type": "object",
+      "description": "Modules and paths assigned to an agent.",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Agent name."
+        },
+        "owns": {
+          "type": "array",
+          "description": "Paths or modules the agent owns.",
+          "items": {
+            "type": "string",
+            "description": "Owned path or module."
+          }
+        },
+        "avoids": {
+          "type": "array",
+          "description": "Paths or modules the agent should avoid.",
+          "items": {
+            "type": "string",
+            "description": "Avoided path or module."
+          }
+        }
+      }
+    }
+  }
+}

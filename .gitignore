@@ -1,0 +1,24 @@
+# Binaries
+bin/
+specit
+*.exe
+
+# Go
+vendor/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Test
+coverage.out
+coverage.html
+
+# Build
+dist/

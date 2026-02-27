@@ -1,0 +1,223 @@
+package ui
+
+import (
+	"fmt"
+	"os"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
+	"github.com/Solvely-Colin/specit/internal/ai"
+	"github.com/Solvely-Colin/specit/internal/detect"
+)
+
+// ---------------------------------------------------------------------------
+// Screen state machine
+// ---------------------------------------------------------------------------
+
+// Screen identifies which screen the TUI is currently showing.
+type Screen int
+
+const (
+	ScreenSplash Screen = iota
+	ScreenProviderSelect
+	ScreenInterview
+	ScreenPreview
+	ScreenDone
+)
+
+// ScreenModel is the interface every screen must implement.
+// It mirrors tea.Model but returns ScreenModel instead of tea.Model,
+// keeping the type system tight within the screen state machine.
+type ScreenModel interface {
+	Init() tea.Cmd
+	Update(msg tea.Msg) (ScreenModel, tea.Cmd)
+	View() string
+}
+
+// ---------------------------------------------------------------------------
+// Inter-screen messages
+// ---------------------------------------------------------------------------
+
+// screenTransitionMsg tells the root model to switch to a new screen.
+type screenTransitionMsg struct {
+	screen Screen
+}
+
+// providerSelectedMsg is sent when the user picks an AI provider.
+type providerSelectedMsg struct {
+	provider ai.DetectedProvider
+}
+
+// transitionTo returns a tea.Cmd that emits a screenTransitionMsg.
+func transitionTo(s Screen) tea.Cmd {
+	return func() tea.Msg {
+		return screenTransitionMsg{screen: s}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Root application model
+// ---------------------------------------------------------------------------
+
+// App is the root Bubble Tea model. It owns the screen state machine,
+// theme, shared state, and delegates to the active screen's model.
+type App struct {
+	theme  Theme
+	screen Screen
+	active ScreenModel
+	width  int
+	height int
+
+	// Shared state carried between screens.
+	provider *ai.DetectedProvider
+	client   ai.Client
+	detected *detect.DetectedStack
+}
+
+// NewApp creates a fresh App starting on the splash screen.
+func NewApp() *App {
+	t := DefaultTheme()
+	return &App{
+		theme:  t,
+		screen: ScreenSplash,
+		active: NewSplashModel(t),
+	}
+}
+
+// Init satisfies tea.Model.
+func (a *App) Init() tea.Cmd {
+	return a.active.Init()
+}
+
+// Update satisfies tea.Model. Global keybinds are handled here;
+// everything else is delegated to the active screen.
+func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		a.width = msg.Width
+		a.height = msg.Height
+		// Fall through to forward resize to active screen.
+
+	case tea.KeyMsg:
+		switch msg.String() {
+		case "ctrl+c", "ctrl+q":
+			return a, tea.Quit
+		}
+		// Non-global keys fall through to active screen.
+
+	case screenTransitionMsg:
+		return a, a.switchScreen(msg.screen)
+
+	case providerSelectedMsg:
+		a.provider = &msg.provider
+		a.client = buildClient(msg.provider)
+		d, err := detect.New(".").Scan()
+		if err == nil {
+			a.detected = d
+		}
+		return a, a.switchScreen(ScreenInterview)
+	}
+
+	// Forward to the active screen.
+	var cmd tea.Cmd
+	a.active, cmd = a.active.Update(msg)
+	return a, cmd
+}
+
+// View satisfies tea.Model.
+func (a *App) View() string {
+	return a.active.View()
+}
+
+// switchScreen creates the target screen's model and initialises it.
+func (a *App) switchScreen(s Screen) tea.Cmd {
+	a.screen = s
+	switch s {
+	case ScreenProviderSelect:
+		a.active = NewProviderModel(a.theme, a.width, a.height)
+	case ScreenInterview:
+		a.active = NewInterviewModel(a.theme, a.width, a.height, a.client, a.detected)
+	default:
+		// Interview, Preview, and Done all land here for now.
+		a.active = NewDoneModel(a.theme, a.width, a.height)
+	}
+	return a.active.Init()
+}
+
+func buildClient(provider ai.DetectedProvider) ai.Client {
+	switch provider.Provider {
+	case ai.ProviderOpenAI:
+		return ai.NewOpenAIClient(os.Getenv("OPENAI_API_KEY"))
+	case ai.ProviderAnthropic:
+		return ai.NewAnthropicClient(os.Getenv("ANTHROPIC_API_KEY"))
+	case ai.ProviderOllama:
+		return ai.NewOllamaClient(os.Getenv("OLLAMA_HOST"))
+	default:
+		return nil
+	}
+}
+
+// RunApp starts the Bubble Tea program in fullscreen mode.
+func RunApp() error {
+	p := tea.NewProgram(NewApp(), tea.WithAltScreen(), tea.WithMouseAllMotion())
+	if _, err := p.Run(); err != nil {
+		return fmt.Errorf("specit ui: %w", err)
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// DoneModel — placeholder "Coming Soon" screen
+// ---------------------------------------------------------------------------
+
+// DoneModel shows a simple message when landing on an unimplemented screen.
+type DoneModel struct {
+	theme  Theme
+	width  int
+	height int
+}
+
+// NewDoneModel creates the placeholder screen.
+func NewDoneModel(t Theme, w, h int) *DoneModel {
+	return &DoneModel{theme: t, width: w, height: h}
+}
+
+// Init satisfies ScreenModel.
+func (m *DoneModel) Init() tea.Cmd { return nil }
+
+// Update satisfies ScreenModel.
+func (m *DoneModel) Update(msg tea.Msg) (ScreenModel, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width = msg.Width
+		m.height = msg.Height
+	case tea.KeyMsg:
+		switch msg.String() {
+		case "q", "esc":
+			return m, tea.Quit
+		}
+	}
+	return m, nil
+}
+
+// View satisfies ScreenModel.
+func (m *DoneModel) View() string {
+	if m.width == 0 {
+		return ""
+	}
+
+	title := m.theme.Title.Render("✨ Coming Soon")
+	body := m.theme.Dim.Render("The interview experience is being crafted.")
+	hint := m.theme.Dim.Render("Press q to quit")
+
+	content := lipgloss.JoinVertical(lipgloss.Center,
+		title,
+		"",
+		body,
+		"",
+		hint,
+	)
+
+	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, content)
+}
