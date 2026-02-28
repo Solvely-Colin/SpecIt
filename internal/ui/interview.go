@@ -2,7 +2,9 @@ package ui
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -21,12 +23,9 @@ import (
 type interviewMode int
 
 const (
-	modeScripted interviewMode = iota
-	modeStreamingFollowUp
-	modeFollowUp
-	modeDepthConfirm
-	modeStreamingDepth
-	modeDepthQuestion
+	modeStreaming interviewMode = iota
+	modeWaiting
+	modeExtracting
 	modeComplete
 )
 
@@ -47,6 +46,20 @@ type aiStreamClosedMsg struct{}
 
 type completeDelayMsg struct{}
 
+var metaCommentRe = regexp.MustCompile(`(?s)<!--META\s*(\{.*?\})\s*-->\s*$`)
+
+type extractionDoneMsg struct {
+	patch  *interview.SpecPatch
+	memory *interview.MemoryUpdate
+	err    error
+}
+
+type questionMeta struct {
+	Section        string   `json:"section"`
+	Missing        []string `json:"missing"`
+	ReadyToAdvance bool     `json:"ready_to_advance"`
+}
+
 type InterviewModel struct {
 	theme    Theme
 	width    int
@@ -54,17 +67,20 @@ type InterviewModel struct {
 	client   ai.Client
 	detected *detect.DetectedStack
 
-	engine   *interview.Engine
-	sections []interview.Section
+	engine           *interview.Engine
+	cards            []interview.SectionCard
+	fallbackSections []interview.Section
+	extractor        *interview.Extractor
 
 	sectionIdx  int
 	questionIdx int
 	mode        interviewMode
-	depthCount  int
 
-	currentDynamicQuestion string
-	streamingText          strings.Builder
-	streamCh               <-chan tea.Msg
+	currentQuestion     string
+	currentMeta         *questionMeta
+	offlineStarterAsked map[interview.SectionID]bool
+	streamingText       strings.Builder
+	streamCh            <-chan tea.Msg
 
 	chat     []chatEntry
 	history  viewport.Model
@@ -101,21 +117,29 @@ func NewInterviewModel(t Theme, w, h int, client ai.Client, detected *detect.Det
 	sp.Style = t.StreamingDot
 
 	m := &InterviewModel{
-		theme:         t,
-		width:         w,
-		height:        h,
-		client:        client,
-		detected:      detected,
-		providerLabel: providerLabel,
-		engine:        interview.New(client, detected),
-		mode:          modeScripted,
-		input:         in,
-		history:       vp,
-		preview:       pv,
-		progress:      prog,
-		spinner:       sp,
+		theme:               t,
+		width:               w,
+		height:              h,
+		client:              client,
+		detected:            detected,
+		providerLabel:       providerLabel,
+		engine:              interview.New(client, detected),
+		mode:                modeStreaming,
+		input:               in,
+		history:             vp,
+		preview:             pv,
+		progress:            prog,
+		spinner:             sp,
+		offlineStarterAsked: map[interview.SectionID]bool{},
 	}
-	m.sections = m.engine.Sections()
+	m.cards = m.engine.SectionCards()
+	m.fallbackSections = m.engine.Sections()
+	if client != nil {
+		m.extractor = interview.NewExtractor(client)
+	} else {
+		m.mode = modeWaiting
+		m.currentQuestion = m.nextOfflineQuestion()
+	}
 	if detected != nil {
 		m.chat = append(m.chat, chatEntry{question: false, text: "Detected stack: " + detected.Summary()})
 	}
@@ -125,7 +149,13 @@ func NewInterviewModel(t Theme, w, h int, client ai.Client, detected *detect.Det
 	return m
 }
 
-func (m *InterviewModel) Init() tea.Cmd { return m.spinner.Tick }
+func (m *InterviewModel) Init() tea.Cmd {
+	cmds := []tea.Cmd{m.spinner.Tick}
+	if m.client != nil {
+		cmds = append(cmds, m.startQuestionStream())
+	}
+	return tea.Batch(cmds...)
+}
 
 func (m *InterviewModel) Update(msg tea.Msg) (ScreenModel, tea.Cmd) {
 	cmds := make([]tea.Cmd, 0, 4)
@@ -146,37 +176,67 @@ func (m *InterviewModel) Update(msg tea.Msg) (ScreenModel, tea.Cmd) {
 		return m, waitForStream(m.streamCh)
 
 	case aiStreamDoneMsg:
-		question := cleanQuestion(m.streamingText.String())
+		question, meta := parseQuestionAndMeta(m.streamingText.String())
 		if msg.err != nil {
 			errMsg := shortenAPIError(msg.err)
-			m.chat = append(m.chat, chatEntry{question: false, text: "⚠ " + errMsg + " (continuing with scripted questions)"})
+			m.chat = append(m.chat, chatEntry{question: false, text: "⚠ " + errMsg + " (continuing with offline questions)"})
 			m.refreshPreview()
-			if m.mode == modeStreamingFollowUp {
-				m.advanceScripted()
-			} else if m.mode == modeStreamingDepth {
-				m.mode = modeDepthConfirm
-			}
+			m.mode = modeWaiting
+			m.currentQuestion = m.nextOfflineQuestion()
 			m.refreshViewport()
 			return m, nil
 		}
 
 		if question == "" {
-			if m.mode == modeStreamingFollowUp {
-				m.advanceScripted()
-			} else if m.mode == modeStreamingDepth {
-				m.mode = modeDepthConfirm
-			}
+			m.mode = modeWaiting
+			m.currentQuestion = m.nextOfflineQuestion()
 			m.refreshViewport()
 			return m, nil
 		}
 
-		m.currentDynamicQuestion = question
-		if m.mode == modeStreamingFollowUp {
-			m.mode = modeFollowUp
-		} else if m.mode == modeStreamingDepth {
-			m.mode = modeDepthQuestion
-		}
+		m.currentQuestion = question
+		m.currentMeta = meta
+		m.mode = modeWaiting
+		m.engine.RecordTurn("assistant", question)
 		m.refreshViewport()
+		return m, nil
+
+	case extractionDoneMsg:
+		if msg.err != nil {
+			m.chat = append(m.chat, chatEntry{question: false, text: "⚠ Section extraction failed: " + shortenAPIError(msg.err)})
+		} else {
+			if msg.patch != nil {
+				if err := m.engine.ApplyPatch(msg.patch); err != nil {
+					m.chat = append(m.chat, chatEntry{question: false, text: "⚠ Failed applying spec patch: " + err.Error()})
+				}
+			}
+			if msg.memory != nil {
+				m.engine.State().Memory.UpdateFromExtraction(m.engine.State().Section, *msg.memory)
+			}
+		}
+
+		m.engine.AdvanceSection()
+		m.sectionIdx = m.engine.CurrentCardIndex()
+		m.questionIdx = 0
+		m.currentMeta = nil
+		m.currentQuestion = ""
+
+		if m.engine.IsComplete() {
+			return m, m.completeInterview()
+		}
+
+		if m.client != nil {
+			m.mode = modeStreaming
+			m.streamingText.Reset()
+			m.refreshViewport()
+			m.refreshPreview()
+			return m, m.startQuestionStream()
+		}
+
+		m.mode = modeWaiting
+		m.currentQuestion = m.nextOfflineQuestion()
+		m.refreshViewport()
+		m.refreshPreview()
 		return m, nil
 
 	case aiStreamClosedMsg:
@@ -190,7 +250,7 @@ func (m *InterviewModel) Update(msg tea.Msg) (ScreenModel, tea.Cmd) {
 	case tea.KeyMsg:
 		switch msg.String() {
 		case "enter", "ctrl+j":
-			if m.mode == modeStreamingFollowUp || m.mode == modeStreamingDepth {
+			if m.mode == modeStreaming || m.mode == modeExtracting {
 				return m, nil
 			}
 			answer := strings.TrimSpace(m.input.Value())
@@ -247,8 +307,8 @@ func (m *InterviewModel) View() string {
 	panels := lipgloss.JoinHorizontal(lipgloss.Top, left, gap, right)
 
 	// Header bar
-	section := m.currentSection()
-	totalSections := max(1, len(m.sections))
+	section := m.currentCard()
+	totalSections := max(1, len(m.cards))
 	sectionNumber := min(m.sectionIdx+1, totalSections)
 	sectionTitle := "Interview"
 	if section != nil {
@@ -280,140 +340,71 @@ func (m *InterviewModel) View() string {
 }
 
 func (m *InterviewModel) handleSubmit(answer string) tea.Cmd {
-	s := m.currentSection()
+	if strings.HasPrefix(answer, "/") {
+		return m.handleCommand(answer)
+	}
 
-	switch m.mode {
-	case modeScripted:
-		q := m.currentScriptedQuestion()
-		if q == nil || s == nil {
-			return m.completeInterview()
-		}
-		m.recordAnswer(s.ID, *q, answer)
-		m.chat = append(m.chat,
-			chatEntry{question: true, text: q.Text},
-			chatEntry{question: false, text: answer},
-		)
-		m.refreshPreview()
-
-		if m.client != nil {
-			m.mode = modeStreamingFollowUp
-			m.streamingText.Reset()
-			m.refreshViewport()
-			return m.startFollowUpStream(*s, *q, answer)
-		}
-
-		m.advanceScripted()
-		return nil
-
-	case modeFollowUp:
-		if s == nil {
-			return m.completeInterview()
-		}
-		q := interview.Question{ID: fmt.Sprintf("%s_followup_%d_%d", s.ID, m.sectionIdx, m.questionIdx), Text: m.currentDynamicQuestion, Type: interview.QuestionFreeText}
-		m.recordAnswer(s.ID, q, answer)
-		m.chat = append(m.chat,
-			chatEntry{question: true, text: m.currentDynamicQuestion},
-			chatEntry{question: false, text: answer},
-		)
-		m.currentDynamicQuestion = ""
-		m.refreshPreview()
-		m.advanceScripted()
-		return nil
-
-	case modeDepthConfirm:
-		if s == nil {
-			return m.completeInterview()
-		}
-		prompt := fmt.Sprintf("Want to go deeper on %s?", s.Title)
-		m.chat = append(m.chat,
-			chatEntry{question: true, text: prompt},
-			chatEntry{question: false, text: answer},
-		)
-		m.refreshPreview()
-
-		if isAffirmative(answer) && m.client != nil {
-			m.mode = modeStreamingDepth
-			m.streamingText.Reset()
-			m.refreshViewport()
-			return m.startDepthStream(*s)
-		}
-
-		return m.nextSection()
-
-	case modeDepthQuestion:
-		if s == nil {
-			return m.completeInterview()
-		}
-		m.depthCount++
-		q := interview.Question{ID: fmt.Sprintf("%s_deeper_%d", s.ID, m.depthCount), Text: m.currentDynamicQuestion, Type: interview.QuestionFreeText}
-		m.recordAnswer(s.ID, q, answer)
-		m.chat = append(m.chat,
-			chatEntry{question: true, text: m.currentDynamicQuestion},
-			chatEntry{question: false, text: answer},
-		)
-		m.currentDynamicQuestion = ""
-		m.mode = modeDepthConfirm
-		m.refreshViewport()
-		m.refreshPreview()
-		return nil
-
-	case modeComplete:
+	if m.mode == modeComplete {
 		return transitionTo(ScreenDone)
 	}
 
-	return nil
-}
-
-func (m *InterviewModel) currentSection() *interview.Section {
-	if m.sectionIdx < 0 || m.sectionIdx >= len(m.sections) {
+	question := strings.TrimSpace(m.currentQuestion)
+	if question == "" {
 		return nil
 	}
-	return &m.sections[m.sectionIdx]
-}
 
-func (m *InterviewModel) currentScriptedQuestion() *interview.Question {
-	s := m.currentSection()
-	if s == nil || m.questionIdx < 0 || m.questionIdx >= len(s.Questions) {
+	m.chat = append(m.chat,
+		chatEntry{question: true, text: question},
+		chatEntry{question: false, text: answer},
+	)
+	m.engine.RecordTurn("user", answer)
+
+	if m.client == nil {
+		if s, q := m.currentFallbackQuestion(); s != nil && q != nil {
+			m.recordAnswer(s.ID, *q, answer)
+		}
+		m.advanceOfflineQuestion()
+		m.refreshPreview()
+		if m.engine.ShouldAdvance() {
+			m.mode = modeExtracting
+			m.refreshViewport()
+			return m.startExtraction()
+		}
+		m.mode = modeWaiting
+		m.currentQuestion = m.nextOfflineQuestion()
+		m.refreshViewport()
 		return nil
 	}
-	return &s.Questions[m.questionIdx]
-}
 
-func (m *InterviewModel) advanceScripted() {
-	s := m.currentSection()
-	if s == nil {
-		m.mode = modeComplete
+	if m.currentMeta != nil && len(m.currentMeta.Missing) > 0 {
+		m.engine.State().Signals.MissingFields = append([]string(nil), m.currentMeta.Missing...)
+	}
+
+	shouldAdvance := m.engine.ShouldAdvance()
+	if m.currentMeta != nil {
+		if m.currentMeta.ReadyToAdvance {
+			shouldAdvance = true
+		} else if len(m.engine.State().Signals.MissingFields) > 0 {
+			shouldAdvance = false
+		}
+	}
+
+	m.refreshPreview()
+	if shouldAdvance {
+		m.mode = modeExtracting
 		m.refreshViewport()
-		return
+		return m.startExtraction()
 	}
 
-	m.questionIdx++
-	if m.questionIdx >= len(s.Questions) {
-		m.mode = modeDepthConfirm
-		m.refreshViewport()
-		return
-	}
-	m.mode = modeScripted
+	m.mode = modeStreaming
+	m.streamingText.Reset()
 	m.refreshViewport()
-}
-
-func (m *InterviewModel) nextSection() tea.Cmd {
-	m.sectionIdx++
-	m.questionIdx = 0
-	m.depthCount = 0
-	m.currentDynamicQuestion = ""
-
-	if m.sectionIdx >= len(m.sections) {
-		return m.completeInterview()
-	}
-	m.mode = modeScripted
-	m.refreshViewport()
-	return nil
+	return m.startQuestionStream()
 }
 
 func (m *InterviewModel) completeInterview() tea.Cmd {
 	m.mode = modeComplete
-	built := m.engine.ApplyAnswers()
+	built := m.engine.BuildSpec()
 	m.saveErr = built.Save(".spec")
 	m.savedSpec = m.saveErr == nil
 	m.refreshViewport()
@@ -429,6 +420,115 @@ func (m *InterviewModel) recordAnswer(sectionID interview.SectionID, q interview
 		a.Values = splitValues(raw)
 	}
 	m.engine.RecordAnswer(a)
+}
+
+func (m *InterviewModel) handleCommand(raw string) tea.Cmd {
+	cmd := strings.ToLower(strings.TrimSpace(raw))
+	switch cmd {
+	case "/next", "/skip":
+		m.mode = modeExtracting
+		m.refreshViewport()
+		return m.startExtraction()
+	case "/brief":
+		m.engine.SetDepth(interview.DepthBrief)
+		m.chat = append(m.chat, chatEntry{question: false, text: "Depth set to brief."})
+		m.refreshViewport()
+		return nil
+	case "/deep":
+		m.engine.SetDepth(interview.DepthDeep)
+		m.chat = append(m.chat, chatEntry{question: false, text: "Depth set to deep."})
+		m.refreshViewport()
+		return nil
+	case "/done":
+		return m.completeInterview()
+	default:
+		m.chat = append(m.chat, chatEntry{question: false, text: "Unknown command. Use /next, /skip, /brief, /deep, or /done."})
+		m.refreshViewport()
+		return nil
+	}
+}
+
+func (m *InterviewModel) currentCard() *interview.SectionCard {
+	if m.sectionIdx < 0 || m.sectionIdx >= len(m.cards) {
+		return nil
+	}
+	card := m.cards[m.sectionIdx]
+	return &card
+}
+
+func (m *InterviewModel) currentFallbackSection() *interview.Section {
+	if m.sectionIdx < 0 || m.sectionIdx >= len(m.fallbackSections) {
+		return nil
+	}
+	return &m.fallbackSections[m.sectionIdx]
+}
+
+func (m *InterviewModel) currentFallbackQuestion() (*interview.Section, *interview.Question) {
+	section := m.currentFallbackSection()
+	if section == nil || m.questionIdx < 0 || m.questionIdx >= len(section.Questions) {
+		return section, nil
+	}
+	return section, &section.Questions[m.questionIdx]
+}
+
+func (m *InterviewModel) nextOfflineQuestion() string {
+	card := m.currentCard()
+	if card == nil {
+		return ""
+	}
+
+	if !m.offlineStarterAsked[card.ID] && strings.TrimSpace(card.StarterQ) != "" {
+		m.offlineStarterAsked[card.ID] = true
+		return card.StarterQ
+	}
+
+	_, q := m.currentFallbackQuestion()
+	if q != nil {
+		return q.Text
+	}
+
+	if len(card.Goals) > 0 {
+		return "What else should we capture for this section?"
+	}
+
+	return ""
+}
+
+func (m *InterviewModel) advanceOfflineQuestion() {
+	card := m.currentCard()
+	if card == nil {
+		return
+	}
+
+	if !m.offlineStarterAsked[card.ID] {
+		m.offlineStarterAsked[card.ID] = true
+		return
+	}
+
+	m.questionIdx++
+}
+
+func (m *InterviewModel) startExtraction() tea.Cmd {
+	if m.client == nil || m.extractor == nil {
+		m.engine.AdvanceSection()
+		m.sectionIdx = m.engine.CurrentCardIndex()
+		m.questionIdx = 0
+		m.currentMeta = nil
+		if m.engine.IsComplete() {
+			return m.completeInterview()
+		}
+		m.mode = modeWaiting
+		m.currentQuestion = m.nextOfflineQuestion()
+		m.refreshViewport()
+		m.refreshPreview()
+		return nil
+	}
+
+	state := m.engine.State()
+	return func() tea.Msg {
+		patch, memoryUpdate, err := m.extractor.ExtractSection(context.Background(), state)
+		return extractionDoneMsg{patch: patch, memory: memoryUpdate, err: err}
+	}
 }
 
 func (m *InterviewModel) updateLayout(w, h int) {
@@ -465,34 +565,37 @@ func (m *InterviewModel) updateLayout(w, h int) {
 // refreshViewport rebuilds the entire viewport content: chat history followed
 // by the current question, streaming indicator, or completion message.
 func (m *InterviewModel) refreshViewport() {
-	textWidth := max(12, m.history.Width-4)
+	// Reserve width for prefixes: "▸ " = 2 cells, "  › " = 4 cells
+	qWidth := max(12, m.history.Width-6) // questions: 2-char prefix + padding
+	aWidth := max(12, m.history.Width-8) // answers:   4-char prefix + padding
 	lines := make([]string, 0, len(m.chat)*2+4)
 
 	// Render chat history
 	for _, entry := range m.chat {
-		wrapped := lipgloss.NewStyle().Width(textWidth)
 		if entry.question {
-			prefix := m.theme.Accent.Render("▸ ")
-			text := wrapped.Render(m.theme.ChatBubbleQ.Render(entry.text))
-			text = indentContinuation(text, "  ")
-			lines = append(lines, prefix+text)
+			// Wrap raw text first, THEN apply style — avoids ANSI width miscalculation.
+			wrapped := lipgloss.NewStyle().Width(qWidth).Render(entry.text)
+			styled := m.theme.ChatBubbleQ.Render(wrapped)
+			styled = indentContinuation(styled, "  ")
+			lines = append(lines, m.theme.Accent.Render("▸ ")+styled)
 		} else {
-			prefix := m.theme.Dim.Render("  › ")
-			text := wrapped.Render(m.theme.ChatBubbleA.Render(entry.text))
-			text = indentContinuation(text, "    ")
-			lines = append(lines, prefix+text)
+			wrapped := lipgloss.NewStyle().Width(aWidth).Render(entry.text)
+			styled := m.theme.ChatBubbleA.Render(wrapped)
+			styled = indentContinuation(styled, "    ")
+			lines = append(lines, m.theme.Dim.Render("  › ")+styled)
 			lines = append(lines, "") // blank line between Q/A pairs
 		}
 	}
 
 	// Append current question / streaming status / completion into viewport
 	switch m.mode {
-	case modeStreamingFollowUp, modeStreamingDepth:
+	case modeStreaming:
 		if m.streamingText.Len() == 0 {
 			lines = append(lines, m.spinner.View()+" "+m.theme.Primary.Render("Generating question..."))
 		} else {
-			text := strings.TrimSpace(m.streamingText.String())
-			body := lipgloss.NewStyle().Width(textWidth).Render(m.theme.Primary.Render(text))
+			raw := strings.TrimSpace(m.streamingText.String())
+			wrapped := lipgloss.NewStyle().Width(qWidth).Render(raw)
+			body := m.theme.Primary.Render(wrapped)
 			body = indentContinuation(body, "  ")
 			lines = append(lines, m.theme.StreamingDot.Render("● ")+body)
 		}
@@ -506,48 +609,15 @@ func (m *InterviewModel) refreshViewport() {
 			lines = append(lines, m.theme.Dim.Render(m.saveErrString()))
 		}
 
+	case modeExtracting:
+		lines = append(lines, m.spinner.View()+" "+m.theme.Primary.Render("Extracting section updates..."))
+
 	default:
-		// modeScripted, modeFollowUp, modeDepthQuestion, modeDepthConfirm
-		question := ""
-		help := ""
-		options := []string(nil)
-		typ := interview.QuestionFreeText
-
-		switch m.mode {
-		case modeScripted:
-			q := m.currentScriptedQuestion()
-			if q != nil {
-				question = q.Text
-				help = q.Help
-				options = q.Options
-				typ = q.Type
-			}
-		case modeFollowUp, modeDepthQuestion:
-			question = m.currentDynamicQuestion
-		case modeDepthConfirm:
-			s := m.currentSection()
-			if s != nil {
-				question = fmt.Sprintf("Want to go deeper on %s?", s.Title)
-				help = "Type yes to generate more questions, or no to continue."
-				typ = interview.QuestionConfirm
-			}
-		}
-
-		if question != "" {
-			body := lipgloss.NewStyle().Width(textWidth).Render(m.theme.Heading.Render(question))
+		if m.currentQuestion != "" {
+			wrapped := lipgloss.NewStyle().Width(qWidth).Render(m.currentQuestion)
+			body := m.theme.Heading.Render(wrapped)
 			body = indentContinuation(body, "  ")
 			lines = append(lines, m.theme.Accent.Render("▸ ")+body)
-			if help != "" {
-				lines = append(lines, m.theme.Dim.Render(help))
-			}
-			if typ == interview.QuestionChoice || typ == interview.QuestionMulti || typ == interview.QuestionConfirm {
-				if len(options) == 0 && typ == interview.QuestionConfirm {
-					options = []string{"yes", "no"}
-				}
-				for _, option := range options {
-					lines = append(lines, m.theme.Secondary.Render("  ◆ "+option))
-				}
-			}
 		}
 	}
 
@@ -563,14 +633,14 @@ func (m *InterviewModel) refreshPreview() {
 }
 
 func (m *InterviewModel) renderInterviewPane(width int) string {
-	section := m.currentSection()
-	totalSections := max(1, len(m.sections))
+	section := m.currentCard()
+	totalSections := max(1, len(m.cards))
 	sectionNumber := min(m.sectionIdx+1, totalSections)
 	sectionTitle := "Interview"
 	sectionDesc := ""
 	if section != nil {
 		sectionTitle = section.Title
-		sectionDesc = section.Description
+		sectionDesc = section.StopWhen
 	}
 
 	// Section header with § prefix
@@ -604,8 +674,11 @@ func (m *InterviewModel) renderInterviewPane(width int) string {
 }
 
 func (m *InterviewModel) renderInputBlock(width int) string {
-	if m.mode == modeStreamingFollowUp || m.mode == modeStreamingDepth {
+	if m.mode == modeStreaming {
 		return m.spinner.View() + " " + m.theme.Primary.Render("Thinking...")
+	}
+	if m.mode == modeExtracting {
+		return m.spinner.View() + " " + m.theme.Primary.Render("Extracting updates...")
 	}
 	if m.mode == modeComplete {
 		if m.savedSpec {
@@ -656,37 +729,21 @@ func (m *InterviewModel) previewYAML() string {
 }
 
 func (m *InterviewModel) progressPercent() float64 {
-	if len(m.sections) == 0 {
+	if len(m.cards) == 0 {
 		return 1
 	}
-	base := float64(m.sectionIdx) / float64(len(m.sections))
-	s := m.currentSection()
-	if s == nil || len(s.Questions) == 0 {
-		return clamp01(base)
+	if m.mode == modeComplete {
+		return 1
 	}
-
-	q := float64(min(m.questionIdx, len(s.Questions))) / float64(len(s.Questions))
-	return clamp01(base + q/float64(len(m.sections)))
+	return clamp01(float64(m.sectionIdx) / float64(len(m.cards)))
 }
 
-func (m *InterviewModel) startFollowUpStream(section interview.Section, q interview.Question, answer string) tea.Cmd {
+func (m *InterviewModel) startQuestionStream() tea.Cmd {
 	if m.client == nil {
 		return nil
 	}
-
-	ctx := m.sectionContext(section)
-	userPrompt := fmt.Sprintf("Section: %s\nDescription: %s\nQuestion asked: %s\nUser answer: %s\n\nContext so far:\n%s", section.Title, section.Description, q.Text, answer, ctx)
-	return m.startStream(interview.SystemPromptFollowUp, userPrompt)
-}
-
-func (m *InterviewModel) startDepthStream(section interview.Section) tea.Cmd {
-	if m.client == nil {
-		return nil
-	}
-
-	ctx := m.sectionContext(section)
-	userPrompt := fmt.Sprintf("Section: %s\nDescription: %s\n\nExisting context:\n%s", section.Title, section.Description, ctx)
-	return m.startStream(interview.SystemPromptGoDeeper, userPrompt)
+	bundle := m.engine.BuildContext()
+	return m.startStream(bundle.SystemPrompt, bundle.UserMessage)
 }
 
 func (m *InterviewModel) startStream(systemPrompt, userPrompt string) tea.Cmd {
@@ -747,23 +804,20 @@ func waitForStream(ch <-chan tea.Msg) tea.Cmd {
 	}
 }
 
-func (m *InterviewModel) sectionContext(section interview.Section) string {
-	var b strings.Builder
-	b.WriteString("Recent conversation:\n")
-	for _, entry := range m.chat {
-		prefix := "A"
-		if entry.question {
-			prefix = "Q"
-		}
-		b.WriteString(prefix)
-		b.WriteString(": ")
-		b.WriteString(entry.text)
-		b.WriteString("\n")
+func parseQuestionAndMeta(raw string) (string, *questionMeta) {
+	trimmed := strings.TrimSpace(raw)
+	match := metaCommentRe.FindStringSubmatch(trimmed)
+	if len(match) < 2 {
+		return cleanQuestion(trimmed), nil
 	}
-	b.WriteString("\nSection focus: ")
-	b.WriteString(section.Title)
-	b.WriteString("\n")
-	return b.String()
+
+	question := strings.TrimSpace(strings.TrimSuffix(trimmed, match[0]))
+	meta := &questionMeta{}
+	if err := json.Unmarshal([]byte(match[1]), meta); err != nil {
+		return cleanQuestion(trimmed), nil
+	}
+
+	return cleanQuestion(question), meta
 }
 
 func cleanQuestion(raw string) string {

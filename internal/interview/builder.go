@@ -7,6 +7,10 @@ import (
 )
 
 func (e *Engine) ApplyAnswers() *spec.Spec {
+	return e.ApplyAnswersFallback()
+}
+
+func (e *Engine) ApplyAnswersFallback() *spec.Spec {
 	out := &spec.Spec{
 		Version: "1.0",
 		Project: spec.Project{
@@ -31,23 +35,34 @@ func (e *Engine) ApplyAnswers() *spec.Spec {
 	if v := lastValue(answers, "vision_who"); v != "" {
 		out.Project.Goals = append(out.Project.Goals, "Primary audience: "+v)
 	}
+	if v := lastValue(answers, "vision_non_goals"); v != "" {
+		out.Project.NonGoals = append(out.Project.NonGoals, splitList(v)...)
+	}
 
 	stack := &spec.Stack{}
 	stack.Languages = splitList(lastValue(answers, "stack_languages"))
 	stack.Frameworks = splitList(lastValue(answers, "stack_frameworks"))
-	stack.Databases = splitList(lastValue(answers, "stack_database"))
+	dbAnswer := lastValue(answers, "stack_database")
+	if dbAnswer == "" {
+		dbAnswer = lastValue(answers, "stack_databases")
+	}
+	stack.Databases = splitList(dbAnswer)
+	stack.Infrastructure = splitList(lastValue(answers, "stack_infrastructure"))
 	stack.Deployment = lastValue(answers, "stack_deployment")
-	if len(stack.Languages) > 0 || len(stack.Frameworks) > 0 || len(stack.Databases) > 0 || stack.Deployment != "" {
+	if len(stack.Languages) > 0 || len(stack.Frameworks) > 0 || len(stack.Databases) > 0 || len(stack.Infrastructure) > 0 || stack.Deployment != "" {
 		out.Stack = stack
 	}
 
 	architecture := &spec.Architecture{}
 	architecture.Patterns = splitList(lastValue(answers, "arch_patterns"))
 	architecture.Structure = lastValue(answers, "arch_structure")
-	if v := strings.ToLower(strings.TrimSpace(lastValue(answers, "arch_services"))); v == "yes" || v == "y" || v == "true" {
-		architecture.Services = []spec.Service{{Name: "service", Path: ".", Description: "Monorepo includes multiple services"}}
+	architecture.DataFlow = lastValue(answers, "arch_data_flow")
+	if v := lastValue(answers, "arch_modules"); v != "" {
+		for _, name := range splitList(v) {
+			architecture.Modules = append(architecture.Modules, spec.Module{Name: name})
+		}
 	}
-	if len(architecture.Patterns) > 0 || architecture.Structure != "" || len(architecture.Services) > 0 {
+	if len(architecture.Patterns) > 0 || architecture.Structure != "" || len(architecture.Modules) > 0 || architecture.DataFlow != "" {
 		out.Architecture = architecture
 	}
 
@@ -67,7 +82,9 @@ func (e *Engine) ApplyAnswers() *spec.Spec {
 	constraints.Always = splitList(lastValue(answers, "constraints_always"))
 	constraints.Never = splitList(lastValue(answers, "constraints_never"))
 	constraints.Security = splitList(lastValue(answers, "constraints_security"))
-	if len(constraints.Always) > 0 || len(constraints.Never) > 0 || len(constraints.Security) > 0 {
+	constraints.Performance = splitList(lastValue(answers, "constraints_performance"))
+	constraints.Accessibility = splitList(lastValue(answers, "constraints_accessibility"))
+	if len(constraints.Always) > 0 || len(constraints.Never) > 0 || len(constraints.Security) > 0 || len(constraints.Performance) > 0 || len(constraints.Accessibility) > 0 {
 		out.Constraints = constraints
 	}
 
@@ -87,8 +104,21 @@ func (e *Engine) ApplyAnswers() *spec.Spec {
 		}
 	}
 
-	e.spec = out
+	e.state.Spec = out
 	return out
+}
+
+func (e *Engine) ApplyPatch(patch *SpecPatch) error {
+	if patch == nil {
+		return nil
+	}
+	if e.state.Spec == nil {
+		e.state.Spec = &spec.Spec{Version: "1.0", Project: spec.Project{Name: "Project"}}
+	}
+	if err := patch.Apply(e.state.Spec); err != nil {
+		return err
+	}
+	return nil
 }
 
 func lastValue(answers map[string][]Answer, id string) string {
