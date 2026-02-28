@@ -54,6 +54,13 @@ type providerSelectedMsg struct {
 	provider ai.DetectedProvider
 }
 
+// providerReadyMsg is sent when the async client build + codebase scan finishes.
+type providerReadyMsg struct {
+	client   ai.Client
+	detected *detect.DetectedStack
+	err      error
+}
+
 // transitionTo returns a tea.Cmd that emits a screenTransitionMsg.
 func transitionTo(s Screen) tea.Cmd {
 	return func() tea.Msg {
@@ -121,11 +128,21 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			pLabel += " (" + msg.provider.AuthType + ")"
 		}
 		a.providerLabel = pLabel
-		a.client = buildClient(msg.provider)
-		d, err := detect.New(".").Scan()
-		if err == nil {
-			a.detected = d
+		// Show a loading screen while we build the client + scan codebase.
+		a.active = NewLoadingModel(a.theme, a.width, a.height, pLabel)
+		initCmd := a.active.Init()
+		// Run the blocking work asynchronously so the TUI stays responsive.
+		provider := msg.provider
+		loadCmd := func() tea.Msg {
+			client := buildClient(provider)
+			d, _ := detect.New(".").Scan()
+			return providerReadyMsg{client: client, detected: d}
 		}
+		return a, tea.Batch(initCmd, loadCmd)
+
+	case providerReadyMsg:
+		a.client = msg.client
+		a.detected = msg.detected
 		return a, a.switchScreen(ScreenInterview)
 	}
 

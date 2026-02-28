@@ -75,16 +75,24 @@ func (GeminiProvider) Login() (*AuthResult, error) {
 		return nil, err
 	}
 
+	spin := NewSpinner("Exchanging authorization code...")
+	spin.Start()
+
 	resp, err := geminiExchangeAuthorizationCode(code, verifier)
 	if err != nil {
+		spin.StopWithMessage("✗ Token exchange failed")
 		return nil, err
 	}
+	spin.Update("Discovering Gemini project...")
 
 	projectID, discoverErr := geminiDiscoverProject(resp.AccessToken)
 	if discoverErr != nil {
-		fmt.Fprintf(os.Stderr, "Unable to auto-discover Gemini project: %v\n", discoverErr)
+		spin.Update("Could not auto-discover project (continuing anyway)")
+		time.Sleep(500 * time.Millisecond)
 		projectID = ""
 	}
+
+	spin.StopWithMessage("✓ Authenticated with Google Gemini")
 
 	apiKeyJSON, err := json.Marshal(geminiAPIKey{Token: resp.AccessToken, ProjectID: projectID})
 	if err != nil {
@@ -196,25 +204,31 @@ func geminiAuthorize(state, challenge string) (string, error) {
 		return "", fmt.Errorf("gemini oauth: failed to build authorize URL: %w", err)
 	}
 
-	fmt.Fprintf(os.Stdout, "Opening browser for Google Gemini CLI authorization...\n")
+	fmt.Fprintf(os.Stdout, "\n  Opening browser for Google Gemini CLI authorization...\n")
 	if err := OpenBrowser(authURL); err != nil {
-		fmt.Fprintf(os.Stderr, "Unable to open browser automatically: %v\n", err)
-		fmt.Fprintf(os.Stdout, "Open this URL manually:\n%s\n", authURL)
+		fmt.Fprintf(os.Stderr, "  Unable to open browser automatically: %v\n", err)
+		fmt.Fprintf(os.Stdout, "  Open this URL manually:\n  %s\n", authURL)
 	}
+
+	spin := NewSpinner("Waiting for you to authorize in browser...")
+	spin.Start()
 
 	select {
 	case cb := <-callbackCh:
+		spin.Stop()
 		_ = geminiShutdownServer(server)
 		if cb.Err != nil {
 			return "", cb.Err
 		}
 		return cb.Code, nil
 	case serverErr := <-serverErrCh:
+		spin.StopWithMessage("✗ Callback server failed")
 		if serverErr != nil {
 			return "", fmt.Errorf("gemini oauth: local callback server failed: %w", serverErr)
 		}
 		return "", fmt.Errorf("gemini oauth: callback server stopped unexpectedly")
 	case <-time.After(5 * time.Minute):
+		spin.StopWithMessage("✗ Timed out waiting for authorization (5 min)")
 		_ = geminiShutdownServer(server)
 		return "", fmt.Errorf("gemini oauth: timed out waiting for OAuth callback")
 	}

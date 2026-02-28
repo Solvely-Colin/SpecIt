@@ -54,20 +54,30 @@ func (CopilotProvider) Login() (*AuthResult, error) {
 		return nil, err
 	}
 
-	fmt.Fprintf(os.Stdout, "Go to %s and enter code: %s\n", deviceResp.VerificationURI, deviceResp.UserCode)
+	fmt.Fprintf(os.Stdout, "\n  ┌────────────────────────────────────────┐\n")
+	fmt.Fprintf(os.Stdout, "  │  Your one-time code:  %-16s │\n", deviceResp.UserCode)
+	fmt.Fprintf(os.Stdout, "  └────────────────────────────────────────┘\n\n")
+	fmt.Fprintf(os.Stdout, "  Opening %s ...\n\n", deviceResp.VerificationURI)
 	if err := OpenBrowser(deviceResp.VerificationURI); err != nil {
-		fmt.Fprintf(os.Stderr, "Unable to open browser automatically: %v\n", err)
+		fmt.Fprintf(os.Stderr, "  Unable to open browser automatically: %v\n", err)
 	}
+
+	spin := NewSpinner("Waiting for you to authorize in browser...")
+	spin.Start()
 
 	githubAccessToken, err := copilotPollAccessToken(deviceResp.DeviceCode, deviceResp.Interval)
 	if err != nil {
+		spin.StopWithMessage("✗ Authorization failed")
 		return nil, err
 	}
+	spin.Update("Fetching Copilot session token...")
 
 	copilotToken, err := copilotFetchToken(githubAccessToken)
 	if err != nil {
+		spin.StopWithMessage("✗ Failed to get Copilot token")
 		return nil, err
 	}
+	spin.StopWithMessage("✓ Authenticated with GitHub Copilot")
 
 	cred := Credential{
 		Refresh: githubAccessToken,

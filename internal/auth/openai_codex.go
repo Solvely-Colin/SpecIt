@@ -65,10 +65,15 @@ func (OpenAICodexProvider) Login() (*AuthResult, error) {
 		return nil, err
 	}
 
+	spin := NewSpinner("Exchanging authorization code...")
+	spin.Start()
+
 	resp, err := openAICodexExchangeAuthorizationCode(code, verifier)
 	if err != nil {
+		spin.StopWithMessage("✗ Token exchange failed")
 		return nil, err
 	}
+	spin.StopWithMessage("✓ Authenticated with OpenAI Codex")
 
 	accountID := openAICodexExtractAccountID(resp.AccessToken)
 
@@ -166,25 +171,31 @@ func openAICodexAuthorizeCode(state, challenge string) (string, error) {
 		return "", fmt.Errorf("openai codex oauth: failed to build authorize URL: %w", err)
 	}
 
-	fmt.Fprintf(os.Stdout, "Opening browser for OpenAI Codex authorization...\n")
+	fmt.Fprintf(os.Stdout, "\n  Opening browser for OpenAI Codex authorization...\n")
 	if err := OpenBrowser(authURL); err != nil {
-		fmt.Fprintf(os.Stderr, "Unable to open browser automatically: %v\n", err)
-		fmt.Fprintf(os.Stdout, "Open this URL manually:\n%s\n", authURL)
+		fmt.Fprintf(os.Stderr, "  Unable to open browser automatically: %v\n", err)
+		fmt.Fprintf(os.Stdout, "  Open this URL manually:\n  %s\n", authURL)
 	}
+
+	spin := NewSpinner("Waiting for you to authorize in browser...")
+	spin.Start()
 
 	select {
 	case cb := <-callbackCh:
+		spin.Stop()
 		_ = openAICodexShutdownServer(server)
 		if cb.Err != nil {
 			return "", cb.Err
 		}
 		return cb.Code, nil
 	case serverErr := <-serverErrCh:
+		spin.StopWithMessage("✗ Callback server failed")
 		if serverErr != nil {
 			return "", fmt.Errorf("openai codex oauth: local callback server failed: %w", serverErr)
 		}
 		return "", fmt.Errorf("openai codex oauth: callback server stopped unexpectedly")
 	case <-time.After(5 * time.Minute):
+		spin.StopWithMessage("✗ Timed out waiting for authorization (5 min)")
 		_ = openAICodexShutdownServer(server)
 		return "", fmt.Errorf("openai codex oauth: timed out waiting for OAuth callback")
 	}

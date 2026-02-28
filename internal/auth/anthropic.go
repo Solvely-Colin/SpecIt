@@ -53,13 +53,15 @@ func (AnthropicProvider) Login() (*AuthResult, error) {
 		return nil, fmt.Errorf("anthropic oauth: failed to build authorize URL: %w", err)
 	}
 
+	fmt.Fprintf(os.Stdout, "\n  Opening browser for Anthropic authorization...\n\n")
 	if err := OpenBrowser(authURL); err != nil {
-		fmt.Fprintf(os.Stderr, "Unable to open browser automatically: %v\n", err)
+		fmt.Fprintf(os.Stderr, "  Unable to open browser automatically: %v\n", err)
 	}
 
-	fmt.Fprintf(os.Stdout, "Open this URL in your browser if needed:\n%s\n\n", authURL)
-	fmt.Fprintf(os.Stdout, "After authorizing, you'll be redirected. Copy the URL fragment (contains code#state) and paste it here:\n")
+	fmt.Fprintf(os.Stdout, "  If the browser didn't open, visit:\n  %s\n\n", authURL)
+	fmt.Fprintf(os.Stdout, "  After authorizing, copy the redirected URL (contains code#state) and paste below.\n")
 
+	fmt.Fprintf(os.Stdout, "\n  ▸ Paste here: ")
 	scanner := bufio.NewScanner(os.Stdin)
 	if !scanner.Scan() {
 		if scanErr := scanner.Err(); scanErr != nil {
@@ -68,18 +70,25 @@ func (AnthropicProvider) Login() (*AuthResult, error) {
 		return nil, fmt.Errorf("anthropic oauth: no authorization response received")
 	}
 
+	spin := NewSpinner("Exchanging authorization code...")
+	spin.Start()
+
 	code, parsedState, err := anthropicParseUserInput(scanner.Text())
 	if err != nil {
+		spin.StopWithMessage("✗ Failed to parse response")
 		return nil, fmt.Errorf("anthropic oauth: failed to parse authorization response: %w", err)
 	}
 	if parsedState != state {
+		spin.StopWithMessage("✗ State mismatch")
 		return nil, fmt.Errorf("anthropic oauth: state mismatch")
 	}
 
 	tokenResp, err := anthropicExchangeCode(code, state, verifier)
 	if err != nil {
+		spin.StopWithMessage("✗ Token exchange failed")
 		return nil, err
 	}
+	spin.StopWithMessage("✓ Authenticated with Anthropic")
 
 	cred := Credential{
 		Refresh: tokenResp.RefreshToken,

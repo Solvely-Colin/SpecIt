@@ -62,7 +62,7 @@ If no provider is specified, you'll be shown a list to choose from.`,
 			provider = allProviders[choice-1]
 		}
 
-		fmt.Printf("\nStarting %s login...\n\n", provider.DisplayName())
+		fmt.Printf("\n  Starting %s login...\n", provider.DisplayName())
 
 		result, err := provider.Login()
 		if err != nil {
@@ -78,7 +78,7 @@ If no provider is specified, you'll be shown a list to choose from.`,
 			return fmt.Errorf("save credentials: %w", err)
 		}
 
-		fmt.Printf("\n✓ Logged in to %s. Credentials saved.\n", provider.DisplayName())
+		fmt.Printf("\n  ✓ Logged in to %s. Credentials saved.\n", provider.DisplayName())
 		return nil
 	},
 }
