@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -206,6 +207,10 @@ func buildClient(provider ai.DetectedProvider) ai.Client {
 		}
 		if key == "" {
 			key = os.Getenv("ANTHROPIC_API_KEY")
+		}
+		// OAuth tokens in env vars start with sk-ant-oat — use Bearer auth.
+		if strings.HasPrefix(key, "sk-ant-oat") {
+			return ai.NewAnthropicClientWithOAuth(key)
 		}
 		return ai.NewAnthropicClient(key)
 

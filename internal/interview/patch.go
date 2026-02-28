@@ -47,6 +47,7 @@ func (p *SpecPatch) Apply(target *spec.Spec) error {
 		return fmt.Errorf("unmarshal target map: %w", err)
 	}
 
+	sanitizePatch(p.Raw)
 	merged, err := deepMerge(base, p.Raw)
 	if err != nil {
 		return err
@@ -255,4 +256,48 @@ func allowedKeys(node string) map[string]string {
 	default:
 		return map[string]string{}
 	}
+}
+
+// scalarFields lists spec paths where the value must be a plain string.
+// If the AI accidentally produces a map for these, sanitizePatch coerces it.
+var scalarFields = map[string]map[string]bool{
+	"project":      {"name": true, "description": true},
+	"domain":       {"context": true},
+	"architecture": {"structure": true, "data_flow": true},
+	"stack":        {"package_manager": true, "deployment": true},
+	"style":        {"import_ordering": true},
+}
+
+// sanitizePatch recursively fixes common AI output mistakes:
+// - maps where strings are expected get flattened to a single joined string
+func sanitizePatch(m map[string]any) {
+	for topKey, topVal := range m {
+		sub, ok := topVal.(map[string]any)
+		if !ok {
+			continue
+		}
+		expected, hasRules := scalarFields[topKey]
+		if !hasRules {
+			continue
+		}
+		for field, val := range sub {
+			if !expected[field] {
+				continue
+			}
+			if nested, isMap := val.(map[string]any); isMap {
+				sub[field] = flattenMapToString(nested)
+			}
+		}
+	}
+}
+
+func flattenMapToString(m map[string]any) string {
+	var parts []string
+	for _, v := range m {
+		s := fmt.Sprintf("%v", v)
+		if s != "" {
+			parts = append(parts, s)
+		}
+	}
+	return strings.Join(parts, "; ")
 }

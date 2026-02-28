@@ -80,10 +80,52 @@ TASK
 - Capture ALL concrete information provided by the user, including follow-up answers.
 - Produce a partial patch only for fields with explicit signal.
 
+SPEC SCHEMA (use ONLY these top-level keys and sub-keys):
+  project:
+    name: string
+    description: string (plain text, NOT a nested object)
+    goals: list of strings
+    non_goals: list of strings
+  domain:
+    context: string
+    concepts: list of {name: string, description: string}
+    terminology: map of string to string
+  architecture:
+    patterns: list of strings
+    structure: string
+    modules: list of {name: string, path: string, description: string, depends_on: list of strings}
+    services: list of {name: string, path: string, description: string}
+    data_flow: string
+  stack:
+    languages: list of strings
+    frameworks: list of strings
+    databases: list of strings
+    infrastructure: list of strings
+    package_manager: string
+    build_tools: list of strings
+    deployment: string
+  style:
+    formatting: map of string to string
+    naming: map of string to string
+    file_organization: list of strings
+    import_ordering: string
+    patterns: list of strings
+  constraints:
+    always: list of strings
+    never: list of strings
+    security: list of strings
+    performance: list of strings
+    accessibility: list of strings
+    custom: map of string to string
+  phases: list of {name: string, description: string, tasks: list of strings, status: string}
+  agents:
+    boundaries: list of {name: string, owns: list of strings, avoids: list of strings}
+    rules: list of strings
+
 OUTPUT FORMAT (STRICT)
 - Output exactly these blocks in order:
   SPEC_PATCH:
-` + "```yaml\n" + `<valid YAML patch>
+` + "```yaml\n" + `<valid YAML patch using ONLY the schema keys above>
 ` + "```\n" + `
   MEMORY_UPDATE:
 ` + "```yaml\n" + `
@@ -94,7 +136,9 @@ OUTPUT FORMAT (STRICT)
 
 RULES
 - YAML must be valid and parseable.
-- SPEC_PATCH must only contain known Spec schema fields.
+- SPEC_PATCH top-level keys must be from: project, domain, architecture, stack, style, constraints, phases, agents.
+- NEVER use section names (vision, structure, synthesis) as top-level keys.
+- ALL scalar fields (name, description, context, structure, data_flow, etc.) MUST be plain strings, never nested maps.
 - Do not invent values.
 - Omit empty or unknown fields.
 - Preserve user intent and wording where helpful.
