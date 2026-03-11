@@ -1,0 +1,5 @@
+#!/bin/sh
+# This file is replaced by the actual binary during npm postinstall.
+# If you see this message, run: npm rebuild specit-cli
+echo "specit binary not installed. Run: npm rebuild specit-cli" >&2
+exit 1

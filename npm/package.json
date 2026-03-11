@@ -1,0 +1,43 @@
+{
+  "name": "specit-cli",
+  "version": "0.0.0",
+  "description": "One interview. One spec. Every AI tool. Adaptive AI interview that generates a structured .spec file and exports to any AI coding tool.",
+  "bin": {
+    "specit": "bin/specit"
+  },
+  "scripts": {
+    "postinstall": "node install.js"
+  },
+  "keywords": [
+    "ai",
+    "spec",
+    "interview",
+    "agents",
+    "claude",
+    "cursor",
+    "copilot",
+    "windsurf",
+    "cline",
+    "codex",
+    "cli",
+    "developer-tools"
+  ],
+  "author": "Solvely-Colin",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Solvely-Colin/SpecIt.git"
+  },
+  "homepage": "https://github.com/Solvely-Colin/SpecIt",
+  "bugs": {
+    "url": "https://github.com/Solvely-Colin/SpecIt/issues"
+  },
+  "engines": {
+    "node": ">=16"
+  },
+  "files": [
+    "bin/",
+    "install.js",
+    "README.md"
+  ]
+}
