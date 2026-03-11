@@ -12,15 +12,18 @@ import (
 	"time"
 )
 
+var (
+	geminiClientID     = os.Getenv("GEMINI_OAUTH_CLIENT_ID")
+	geminiClientSecret = os.Getenv("GEMINI_OAUTH_CLIENT_SECRET")
+)
+
 const (
-	geminiClientID     = "REDACTED_GEMINI_CLIENT_ID"
-	geminiClientSecret = "REDACTED_GEMINI_CLIENT_SECRET"
-	geminiAuthURL      = "https://accounts.google.com/o/oauth2/v2/auth"
-	geminiTokenURL     = "https://oauth2.googleapis.com/token"
-	geminiRedirectURI  = "http://localhost:8085/oauth2callback"
-	geminiScopes       = "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile"
-	geminiLoadURL      = "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist"
-	geminiOnboardURL   = "https://cloudcode-pa.googleapis.com/v1internal:onboardUser"
+	geminiAuthURL     = "https://accounts.google.com/o/oauth2/v2/auth"
+	geminiTokenURL    = "https://oauth2.googleapis.com/token"
+	geminiRedirectURI = "http://localhost:8085/oauth2callback"
+	geminiScopes      = "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile"
+	geminiLoadURL     = "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist"
+	geminiOnboardURL  = "https://cloudcode-pa.googleapis.com/v1internal:onboardUser"
 )
 
 type GeminiProvider struct{}
@@ -60,6 +63,10 @@ func (GeminiProvider) DisplayName() string {
 }
 
 func (GeminiProvider) Login() (*AuthResult, error) {
+	if geminiClientID == "" || geminiClientSecret == "" {
+		return nil, fmt.Errorf("gemini oauth: GEMINI_OAUTH_CLIENT_ID and GEMINI_OAUTH_CLIENT_SECRET env vars must be set")
+	}
+
 	verifier, challenge, err := GeneratePKCE()
 	if err != nil {
 		return nil, fmt.Errorf("gemini oauth: failed to generate PKCE values: %w", err)
@@ -114,6 +121,9 @@ func (GeminiProvider) Login() (*AuthResult, error) {
 }
 
 func (GeminiProvider) Refresh(cred Credential) (*AuthResult, error) {
+	if geminiClientID == "" || geminiClientSecret == "" {
+		return nil, fmt.Errorf("gemini oauth: GEMINI_OAUTH_CLIENT_ID and GEMINI_OAUTH_CLIENT_SECRET env vars must be set")
+	}
 	if cred.Refresh == "" {
 		return nil, fmt.Errorf("gemini oauth: missing refresh token")
 	}
