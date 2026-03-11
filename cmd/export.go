@@ -114,7 +114,7 @@ var exportCmd = &cobra.Command{
 
 func init() {
 	exportCmd.Flags().StringVar(&exportFile, "file", ".spec", "Path to .spec file")
-	exportCmd.Flags().StringVar(&exportFormat, "format", "", "Target export format (agents.md, claude, cursor, windsurf, cline, copilot, specit, gsd, gsd-2)")
+	exportCmd.Flags().StringVar(&exportFormat, "format", "", "Target export format (specit, gsd, gsd-2)")
 	exportCmd.Flags().StringVar(&exportOutputDir, "output-dir", ".", "Output directory for generated files")
 	rootCmd.AddCommand(exportCmd)
 }

@@ -31,18 +31,14 @@ SpecIt runs an adaptive AI conversation in your terminal, captures everything it
  └─────────────────────────────────┘             │
                                     ┌────────────┼────────────┐
                                     ▼            ▼            ▼
-                              AGENTS.md     CLAUDE.md    .cursorrules
-                              .windsurf/    .clinerules  .github/copilot
-                              .specit/      .planning/   .gsd/
+                              .specit/      .planning/       .gsd/
 ```
 
 ## The Problem
 
-Every AI coding tool invented its own config format for the same information — what you're building and how you want it built. You end up writing `AGENTS.md` for Codex, `CLAUDE.md` for Claude Code, `.cursorrules` for Cursor, `.windsurfrules` for Windsurf, and they all drift apart.
+AI planning tools each invented their own config format for the same information — what you're building and how you want it built. You end up writing the same project context, constraints, and architectural decisions into different formats for each tool.
 
-That's an **N x M** problem: N projects times M tools means N x M files to write and maintain.
-
-SpecIt makes it **N + M**: one interview per project, one exporter per tool. Add a new tool to your workflow and run `specit export`. Switch tools entirely and your project context travels with you.
+SpecIt makes it **N + M**: one interview per project, one exporter per tool. Add a new planning framework to your workflow and run `specit export`.
 
 ## Install
 
@@ -90,9 +86,9 @@ The interview is adaptive:
 specit export
 
 # Or pick a format
-specit export --format claude
-specit export --format cursor
-specit export --format agents.md
+specit export --format specit
+specit export --format gsd
+specit export --format gsd-2
 ```
 
 ### 3. Keep it in sync
@@ -109,17 +105,11 @@ specit diff
 
 | Format | Output | Tool |
 |--------|--------|------|
-| `agents.md` | `AGENTS.md` | OpenAI Codex, 20+ compatible tools |
-| `claude` | `CLAUDE.md` | Claude Code |
-| `cursor` | `.cursor/rules/*.mdc` | Cursor IDE |
-| `windsurf` | `.windsurf/rules/*.md` | Windsurf |
-| `cline` | `.clinerules` | Cline |
-| `copilot` | `.github/copilot-instructions.md` | GitHub Copilot |
-| `specit` | `.specit/*.md` | SpecIt planning engine |
-| `gsd` | `.planning/*.md` | Get Shit Done |
-| `gsd-2` | `.gsd/*.md` | GSD 2 |
+| `specit` | `.specit/` (PROJECT, ROADMAP, STATE, DECISIONS) | SpecIt planning engine |
+| `gsd` | `.planning/` (PROJECT, ROADMAP, STATE, REQUIREMENTS, config.json) | Get Shit Done |
+| `gsd-2` | `.gsd/` (PROJECT, STATE, DECISIONS, REQUIREMENTS) | GSD 2 |
 
-Run `specit export` with no flags to generate all detected formats at once.
+Each exporter generates files matching the real format that the target tool expects. Run `specit export` with no flags to generate all detected formats at once.
 
 ## Commands
 
@@ -203,12 +193,14 @@ SpecIt auto-detects available providers from your environment:
 
 | Provider | Detection |
 |----------|-----------|
-| **Anthropic** | `ANTHROPIC_API_KEY` env var |
+| **Anthropic** | `ANTHROPIC_API_KEY` env var or OAuth (`specit auth anthropic`) |
 | **OpenAI** | `OPENAI_API_KEY` env var |
-| **Google Gemini** | `GEMINI_API_KEY` env var |
+| **Google Gemini** | OAuth only (`specit auth gemini`) |
+| **GitHub Copilot** | OAuth (`specit auth copilot`) |
+| **OpenAI Codex** | OAuth (`specit auth codex`) |
 | **Ollama** | Running local instance |
 
-On first run, SpecIt shows what it found and lets you pick. No config file needed.
+On first run, SpecIt shows what it found and lets you pick. No config file needed. For OAuth providers, run `specit auth <provider>` once to store credentials.
 
 ## Planning Profiles
 

@@ -9,22 +9,15 @@ import (
 type Format string
 
 const (
-	FormatAgentsMD Format = "agents.md"
-	FormatClaudeMD Format = "claude"
-	FormatCursor   Format = "cursor"
-	FormatWindsurf Format = "windsurf"
-	FormatCline    Format = "cline"
-	FormatCopilot  Format = "copilot"
-	FormatSpecIt   Format = "specit"
-	FormatGSD      Format = "gsd"
-	FormatGSD2     Format = "gsd-2"
+	FormatSpecIt Format = "specit"
+	FormatGSD    Format = "gsd"
+	FormatGSD2   Format = "gsd-2"
 )
 
 // Result is the output of an export operation.
 type Result struct {
 	Format Format
 	// Files maps relative file path → content.
-	// Most exporters produce one file; Cursor produces multiple .mdc files.
 	Files map[string]string
 }
 
@@ -32,7 +25,7 @@ type Result struct {
 type Exporter interface {
 	// Format returns which format this exporter targets.
 	Format() Format
-	// Name returns a human-readable name (e.g., "AGENTS.md").
+	// Name returns a human-readable name (e.g., "SpecIt Planning").
 	Name() string
 	// Export generates the tool-specific config files from a spec.
 	Export(s *spec.Spec) (*Result, error)

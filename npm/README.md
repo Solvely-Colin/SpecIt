@@ -17,9 +17,9 @@ npm install -g specit-cli
 specit init
 
 # Export to your tools
-specit export --format claude
-specit export --format cursor
-specit export --format agents.md
+specit export --format specit
+specit export --format gsd
+specit export --format gsd-2
 
 # Validate your codebase against the spec
 specit validate
@@ -27,7 +27,7 @@ specit validate
 
 ## Supported Exports
 
-AGENTS.md, CLAUDE.md, Cursor, Windsurf, Cline, GitHub Copilot, SpecIt, GSD, GSD-2
+SpecIt (.specit/), GSD (.planning/), GSD-2 (.gsd/)
 
 ## More
 
