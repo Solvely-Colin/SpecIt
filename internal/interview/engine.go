@@ -31,6 +31,7 @@ type SectionCard struct {
 	Title          string
 	Goals          []string
 	RequiredFields []string
+	MinTurns       int
 	StopWhen       string
 	Tone           string
 	StarterQ       string
@@ -45,10 +46,15 @@ type Turn struct {
 }
 
 type Signals struct {
-	Depth          DepthMode
-	AvgAnswerLen   int
-	TurnsInSection int
-	MissingFields  []string
+	Depth                 DepthMode
+	AvgAnswerLen          int
+	TurnsInSection        int
+	MissingFields         []string
+	LastAnswerQuality     string
+	NeedsFollowUp         bool
+	FollowUpReason        string
+	AnswerNuggets         []string
+	ConsecutiveShortCount int
 }
 
 type InterviewState struct {
@@ -107,7 +113,7 @@ func New(client ai.Client, detected *detect.DetectedStack) *Engine {
 	state := InterviewState{
 		Spec: &spec.Spec{
 			Version: "1.0",
-			Project: spec.Project{Name: "Project"},
+			Project: spec.Project{},
 		},
 		Section:    SectionVision,
 		SectionIdx: 0,
@@ -121,6 +127,7 @@ func New(client ai.Client, detected *detect.DetectedStack) *Engine {
 	}
 	if len(cards) > 0 {
 		state.Section = cards[0].ID
+		state.Signals.MissingFields = missingRequiredForCard(state.Spec, cards[0])
 	}
 
 	return &Engine{
@@ -199,6 +206,14 @@ func (e *Engine) RecordTurn(role, text string) {
 		if count > 0 {
 			e.state.Signals.AvgAnswerLen = total / count
 		}
+
+		// Track consecutive short answers for fatigue/disengagement detection.
+		wordCount := len(strings.Fields(trimmed))
+		if wordCount <= 6 {
+			e.state.Signals.ConsecutiveShortCount++
+		} else {
+			e.state.Signals.ConsecutiveShortCount = 0
+		}
 	}
 
 	if card := e.CurrentCard(); card != nil {
@@ -210,7 +225,10 @@ func (e *Engine) RecordTurn(role, text string) {
 			turns++
 		}
 		e.state.Signals.TurnsInSection = turns
-		e.state.Signals.MissingFields = e.missingRequiredFields(*card)
+		// Preserve runtime missing-field hints between assistant turns.
+		if role == "user" {
+			e.state.Signals.MissingFields = e.missingRequiredFields(*card)
+		}
 	}
 }
 
@@ -218,6 +236,10 @@ func (e *Engine) AdvanceSection() {
 	e.state.SectionIdx++
 	e.state.Signals.TurnsInSection = 0
 	e.state.Signals.MissingFields = nil
+	e.state.Signals.LastAnswerQuality = ""
+	e.state.Signals.NeedsFollowUp = false
+	e.state.Signals.FollowUpReason = ""
+	e.state.Signals.AnswerNuggets = nil
 
 	if e.state.SectionIdx >= len(e.cards) {
 		e.state.Section = ""
@@ -225,6 +247,22 @@ func (e *Engine) AdvanceSection() {
 	}
 
 	e.state.Section = e.cards[e.state.SectionIdx].ID
+	e.state.Signals.MissingFields = e.missingRequiredFields(e.cards[e.state.SectionIdx])
+}
+
+func (e *Engine) SetSectionIndex(idx int) bool {
+	if idx < 0 || idx >= len(e.cards) {
+		return false
+	}
+	e.state.SectionIdx = idx
+	e.state.Section = e.cards[idx].ID
+	e.state.Signals.TurnsInSection = 0
+	e.state.Signals.MissingFields = e.missingRequiredFields(e.cards[idx])
+	e.state.Signals.LastAnswerQuality = ""
+	e.state.Signals.NeedsFollowUp = false
+	e.state.Signals.FollowUpReason = ""
+	e.state.Signals.AnswerNuggets = nil
+	return true
 }
 
 func (e *Engine) ShouldAdvance() bool {
@@ -233,10 +271,14 @@ func (e *Engine) ShouldAdvance() bool {
 		return true
 	}
 
-	missing := e.missingRequiredFields(*card)
+	missing := e.currentMissingForAdvance(*card)
 	e.state.Signals.MissingFields = missing
 	if len(missing) == 0 {
-		return true
+		minTurns := card.MinTurns
+		if minTurns <= 0 {
+			minTurns = 2
+		}
+		return e.state.Signals.TurnsInSection >= minTurns
 	}
 
 	maxTurns := card.MaxTurns
@@ -245,6 +287,19 @@ func (e *Engine) ShouldAdvance() bool {
 	}
 
 	return e.state.Signals.TurnsInSection >= maxTurns
+}
+
+func (e *Engine) currentMissingForAdvance(card SectionCard) []string {
+	// When we've already asked/answered within this section, trust dynamic
+	// missing-field hints captured from metadata and runtime heuristics.
+	if e.state.Signals.TurnsInSection > 0 {
+		missing := append([]string(nil), e.state.Signals.MissingFields...)
+		if len(missing) == 0 {
+			return nil
+		}
+		return missing
+	}
+	return e.missingRequiredFields(card)
 }
 
 func (e *Engine) BuildContext() ContextBundle {
@@ -257,9 +312,21 @@ func (e *Engine) State() *InterviewState {
 
 func (e *Engine) BuildSpec() *spec.Spec {
 	if e.state.Spec == nil {
-		e.state.Spec = &spec.Spec{Version: "1.0", Project: spec.Project{Name: "Project"}}
+		e.state.Spec = &spec.Spec{Version: "1.0", Project: spec.Project{}}
 	}
 	return e.state.Spec
+}
+
+func (e *Engine) MissingRequiredForCurrentSection() []string {
+	card := e.CurrentCard()
+	if card == nil {
+		return nil
+	}
+	missing := e.missingRequiredFields(*card)
+	if len(missing) == 0 {
+		return nil
+	}
+	return append([]string(nil), missing...)
 }
 
 func (e *Engine) SetDepth(mode DepthMode) {
@@ -358,6 +425,9 @@ func DefaultSections() []Section {
 			Questions: []Question{
 				{ID: "synthesis_confirm", Text: "What did I miss or misunderstand?", Type: QuestionFreeText},
 				{ID: "phases_want", Text: "Would you like me to generate a development roadmap?", Type: QuestionConfirm},
+				{ID: "planning_framework", Text: "Which planning framework should that roadmap fit best?", Type: QuestionFreeText},
+				{ID: "planning_preferences", Text: "What should the plan optimize for when an AI builder picks it up?", Type: QuestionFreeText},
+				{ID: "planning_deliverables", Text: "Which planning artifacts should always be produced?", Type: QuestionFreeText},
 			},
 		},
 	}

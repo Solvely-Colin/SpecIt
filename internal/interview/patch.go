@@ -119,6 +119,10 @@ func mergeSlices(base, patch []any) []any {
 		out = append(out, item)
 	}
 	for _, item := range patch {
+		if merged := mergeNamedSliceItem(out, item); merged {
+			seen = rebuildSeen(out)
+			continue
+		}
 		hash := canonicalValue(item)
 		if _, ok := seen[hash]; ok {
 			continue
@@ -127,6 +131,55 @@ func mergeSlices(base, patch []any) []any {
 		out = append(out, item)
 	}
 	return out
+}
+
+func mergeNamedSliceItem(base []any, candidate any) bool {
+	candidateMap, ok := candidate.(map[string]any)
+	if !ok {
+		return false
+	}
+	candidateIdentity := sliceItemIdentity(candidateMap)
+	if candidateIdentity == "" {
+		return false
+	}
+
+	for i, existing := range base {
+		existingMap, ok := existing.(map[string]any)
+		if !ok {
+			continue
+		}
+		if sliceItemIdentity(existingMap) != candidateIdentity {
+			continue
+		}
+		merged, err := deepMerge(existingMap, candidateMap)
+		if err != nil {
+			return false
+		}
+		base[i] = merged
+		return true
+	}
+
+	return false
+}
+
+func sliceItemIdentity(item map[string]any) string {
+	for _, key := range []string{"id", "name", "framework"} {
+		if raw, ok := item[key]; ok {
+			value := strings.TrimSpace(fmt.Sprintf("%v", raw))
+			if value != "" {
+				return key + ":" + value
+			}
+		}
+	}
+	return ""
+}
+
+func rebuildSeen(items []any) map[string]struct{} {
+	seen := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		seen[canonicalValue(item)] = struct{}{}
+	}
+	return seen
 }
 
 func canonicalValue(v any) string {
@@ -191,7 +244,7 @@ func validatePatchSlice(path string, values []any, node string) error {
 	if node == "" || node == "slice_scalar" {
 		return nil
 	}
-	if node == "slice_phase" || node == "slice_concept" || node == "slice_module" || node == "slice_service" || node == "slice_boundary" {
+	if node == "slice_phase" || node == "slice_concept" || node == "slice_module" || node == "slice_service" || node == "slice_boundary" || node == "slice_profile" {
 		elemNode := strings.TrimPrefix(node, "slice_")
 		for i, item := range values {
 			itemMap, ok := item.(map[string]any)
@@ -218,6 +271,7 @@ func allowedKeys(node string) map[string]string {
 			"style":        "style",
 			"constraints":  "constraints",
 			"phases":       "slice_phase",
+			"planning":     "planning",
 			"agents":       "agents",
 			"extensions":   "map_any",
 		}
@@ -249,6 +303,18 @@ func allowedKeys(node string) map[string]string {
 		return map[string]string{"always": "slice_scalar", "never": "slice_scalar", "security": "slice_scalar", "performance": "slice_scalar", "accessibility": "slice_scalar", "custom": "map_any"}
 	case "phase":
 		return map[string]string{"name": "", "description": "", "tasks": "slice_scalar", "status": ""}
+	case "planning":
+		return map[string]string{"active_profile": "", "profiles": "slice_profile"}
+	case "profile":
+		return map[string]string{
+			"id":           "",
+			"framework":    "",
+			"label":        "",
+			"summary":      "",
+			"goals":        "slice_scalar",
+			"constraints":  "slice_scalar",
+			"deliverables": "slice_scalar",
+		}
 	case "agents":
 		return map[string]string{"boundaries": "slice_boundary", "rules": "slice_scalar"}
 	case "boundary":
@@ -266,6 +332,7 @@ var scalarFields = map[string]map[string]bool{
 	"architecture": {"structure": true, "data_flow": true},
 	"stack":        {"package_manager": true, "deployment": true},
 	"style":        {"import_ordering": true},
+	"planning":     {"active_profile": true},
 }
 
 // sanitizePatch recursively fixes common AI output mistakes:

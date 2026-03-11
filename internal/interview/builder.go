@@ -3,7 +3,9 @@ package interview
 import (
 	"strings"
 
+	"github.com/Solvely-Colin/specit/internal/planning"
 	"github.com/Solvely-Colin/specit/internal/spec"
+	"gopkg.in/yaml.v3"
 )
 
 func (e *Engine) ApplyAnswers() *spec.Spec {
@@ -11,11 +13,15 @@ func (e *Engine) ApplyAnswers() *spec.Spec {
 }
 
 func (e *Engine) ApplyAnswersFallback() *spec.Spec {
-	out := &spec.Spec{
-		Version: "1.0",
-		Project: spec.Project{
-			Name: "Project",
-		},
+	out := cloneCurrentSpec(e.state.Spec)
+	if out == nil {
+		out = &spec.Spec{
+			Version: "1.0",
+			Project: spec.Project{},
+		}
+	}
+	if strings.TrimSpace(out.Version) == "" {
+		out.Version = "1.0"
 	}
 
 	answers := map[string][]Answer{}
@@ -96,12 +102,19 @@ func (e *Engine) ApplyAnswersFallback() *spec.Spec {
 	}
 
 	if v := strings.ToLower(strings.TrimSpace(lastValue(answers, "phases_want"))); v == "yes" || v == "y" || v == "true" {
-		out.Phases = []spec.Phase{
-			{Name: "Discovery", Status: "planned"},
-			{Name: "Core Build", Status: "planned"},
-			{Name: "Validation", Status: "planned"},
-			{Name: "Launch", Status: "planned"},
+		if len(out.Phases) == 0 {
+			out.Phases = []spec.Phase{
+				{Name: "Discovery", Status: "planned"},
+				{Name: "Core Build", Status: "planned"},
+				{Name: "Validation", Status: "planned"},
+				{Name: "Launch", Status: "planned"},
+			}
 		}
+	}
+
+	planning := buildPlanningFromAnswers(out, answers)
+	if planning != nil {
+		out.Planning = planning
 	}
 
 	e.state.Spec = out
@@ -113,7 +126,7 @@ func (e *Engine) ApplyPatch(patch *SpecPatch) error {
 		return nil
 	}
 	if e.state.Spec == nil {
-		e.state.Spec = &spec.Spec{Version: "1.0", Project: spec.Project{Name: "Project"}}
+		e.state.Spec = &spec.Spec{Version: "1.0", Project: spec.Project{}}
 	}
 	if err := patch.Apply(e.state.Spec); err != nil {
 		return err
@@ -182,20 +195,129 @@ func parseTerminology(raw string) map[string]string {
 	return out
 }
 
+// deriveProjectName extracts a project name only from explicit naming signals
+// (e.g., "it's called Foo", quoted names, or short 1-4 word answers that look
+// like a name). It does NOT truncate long descriptions into names.
 func deriveProjectName(desc string) string {
 	clean := strings.TrimSpace(desc)
 	if clean == "" {
 		return ""
 	}
-	if len(clean) > 48 {
-		clean = clean[:48]
+	return extractProjectNameCandidate(clean)
+}
+
+func cloneCurrentSpec(current *spec.Spec) *spec.Spec {
+	if current == nil {
+		return nil
 	}
-	clean = strings.TrimSpace(clean)
-	if strings.HasSuffix(clean, ".") {
-		clean = strings.TrimSuffix(clean, ".")
+
+	data, err := yaml.Marshal(current)
+	if err != nil {
+		return nil
 	}
-	if clean == "" {
+
+	var cloned spec.Spec
+	if err := yaml.Unmarshal(data, &cloned); err != nil {
+		return nil
+	}
+
+	return &cloned
+}
+
+func buildPlanningFromAnswers(current *spec.Spec, answers map[string][]Answer) *spec.Planning {
+	wantPlan := wantsRoadmap(lastValue(answers, "phases_want"))
+	framework := normalizePlanningFramework(lastValue(answers, "planning_framework"))
+	summary := strings.TrimSpace(lastValue(answers, "planning_preferences"))
+	deliverables := splitList(lastValue(answers, "planning_deliverables"))
+
+	if !wantPlan && framework == "" && summary == "" && len(deliverables) == 0 {
+		if current == nil || current.Planning == nil {
+			return nil
+		}
+		return current.Planning
+	}
+
+	if framework == "" {
+		framework = "specit"
+	}
+
+	profile := spec.PlanningProfile{
+		ID:           planningProfileID(framework),
+		Framework:    framework,
+		Label:        planningProfileLabel(framework),
+		Summary:      summary,
+		Deliverables: deliverables,
+	}
+	if current != nil {
+		profile.Goals = append([]string(nil), current.Project.Goals...)
+	}
+
+	if current != nil && current.Constraints != nil {
+		profile.Constraints = append(profile.Constraints, current.Constraints.Always...)
+	}
+	if len(profile.Deliverables) == 0 {
+		profile.Deliverables = defaultDeliverablesForFramework(framework)
+	}
+	if strings.TrimSpace(profile.Summary) == "" {
+		profile.Summary = defaultPlanningSummary(framework)
+	}
+
+	planning := &spec.Planning{ActiveProfile: profile.ID}
+	if current != nil && current.Planning != nil {
+		planning.Profiles = append(planning.Profiles, current.Planning.Profiles...)
+	}
+	replaceOrAppendPlanningProfile(&planning.Profiles, profile)
+	return planning
+}
+
+func wantsRoadmap(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "yes", "y", "true":
+		return true
+	default:
+		return false
+	}
+}
+
+func normalizePlanningFramework(raw string) string {
+	if strings.TrimSpace(raw) == "" {
 		return ""
 	}
-	return clean
+	return planning.Normalize(raw)
+}
+
+func planningProfileID(framework string) string {
+	return planning.Normalize(framework)
+}
+
+func planningProfileLabel(framework string) string {
+	return planning.Label(framework)
+}
+
+func defaultPlanningSummary(framework string) string {
+	return planning.Summary(framework)
+}
+
+func defaultDeliverablesForFramework(framework string) []string {
+	return planning.DefaultDeliverables(framework)
+}
+
+func sanitizePlanningID(raw string) string {
+	return planning.Normalize(raw)
+}
+
+func replaceOrAppendPlanningProfile(profiles *[]spec.PlanningProfile, profile spec.PlanningProfile) {
+	if profiles == nil {
+		return
+	}
+
+	for i := range *profiles {
+		existing := (*profiles)[i]
+		if existing.ID == profile.ID || existing.Framework == profile.Framework {
+			(*profiles)[i] = profile
+			return
+		}
+	}
+
+	*profiles = append(*profiles, profile)
 }

@@ -142,10 +142,11 @@ var authStatusCmd = &cobra.Command{
 			}
 
 			if cred.IsExpired() {
-				fmt.Fprintf(w, "%s\texpired (has refresh token)\t%s\n",
-					p.DisplayName(),
-					time.UnixMilli(cred.Expires).Format(time.RFC3339),
-				)
+				status := "expired (no refresh token)"
+				if cred.Refresh != "" {
+					status = "expired (has refresh token)"
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\n", p.DisplayName(), status, time.UnixMilli(cred.Expires).Format(time.RFC3339))
 			} else {
 				fmt.Fprintf(w, "%s\t✓ authenticated\t%s\n",
 					p.DisplayName(),

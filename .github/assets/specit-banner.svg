@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 160" fill="none">
+  <defs>
+    <linearGradient id="grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#6C5CE7;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#a29bfe;stop-opacity:1" />
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" style="stop-color:#00cec9;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#55efc4;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+  <rect width="600" height="160" rx="16" fill="#1a1a2e"/>
+  <text x="300" y="75" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="56" font-weight="700" fill="url(#grad)">SpecIt</text>
+  <text x="300" y="110" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="16" fill="url(#accent)">one interview. one spec. every AI tool.</text>
+  <rect x="40" y="130" width="520" height="2" rx="1" fill="url(#accent)" opacity="0.3"/>
+</svg>

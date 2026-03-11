@@ -42,6 +42,10 @@
         "$ref": "#/$defs/phase"
       }
     },
+    "planning": {
+      "$ref": "#/$defs/planning",
+      "description": "Optional planning profiles for framework-specific delivery systems."
+    },
     "agents": {
       "$ref": "#/$defs/agents",
       "description": "Optional multi-agent ownership and coordination rules."
@@ -394,6 +398,72 @@
         "status": {
           "type": "string",
           "description": "Current phase status."
+        }
+      }
+    },
+    "planning": {
+      "type": "object",
+      "description": "Named planning profiles that can target different planning frameworks.",
+      "additionalProperties": false,
+      "properties": {
+        "active_profile": {
+          "type": "string",
+          "description": "Identifier of the currently preferred planning profile."
+        },
+        "profiles": {
+          "type": "array",
+          "description": "Saved planning profiles for different output frameworks.",
+          "items": {
+            "$ref": "#/$defs/planningProfile"
+          }
+        }
+      }
+    },
+    "planningProfile": {
+      "type": "object",
+      "description": "Framework-specific plan settings and desired handoff artifacts.",
+      "required": ["framework"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Stable identifier for the planning profile."
+        },
+        "framework": {
+          "type": "string",
+          "description": "Target planning framework, such as specit, gsd, or gsd-2."
+        },
+        "label": {
+          "type": "string",
+          "description": "Human-friendly name for the planning profile."
+        },
+        "summary": {
+          "type": "string",
+          "description": "Short explanation of how this plan should operate."
+        },
+        "goals": {
+          "type": "array",
+          "description": "Primary outcomes this planning workflow should optimize for.",
+          "items": {
+            "type": "string",
+            "description": "A planning goal."
+          }
+        },
+        "constraints": {
+          "type": "array",
+          "description": "Guardrails for the planning workflow.",
+          "items": {
+            "type": "string",
+            "description": "A planning constraint."
+          }
+        },
+        "deliverables": {
+          "type": "array",
+          "description": "Artifacts that should be produced by this planning workflow.",
+          "items": {
+            "type": "string",
+            "description": "A required planning artifact."
+          }
         }
       }
     },

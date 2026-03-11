@@ -29,8 +29,13 @@ var validateCmd = &cobra.Command{
 			return err
 		}
 
+		projectRoot, err := projectRootFromSpecPath(validateFile)
+		if err != nil {
+			return fmt.Errorf("resolve project root from --file path: %w", err)
+		}
+
 		engine := validate.DefaultEngine()
-		report, err := engine.Validate(s, ".")
+		report, err := engine.Validate(s, projectRoot)
 		if err != nil {
 			return err
 		}
@@ -49,6 +54,9 @@ var validateCmd = &cobra.Command{
 				return err
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), string(out))
+			if !report.Passed {
+				return errors.New("validation failed")
+			}
 			return nil
 		}
 

@@ -5,10 +5,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 )
+
+var pluginNameRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 func PluginDir() string {
 	home, err := os.UserHomeDir()
@@ -33,6 +36,10 @@ func Install(repoURL string) error {
 	if name == "" {
 		return fmt.Errorf("unable to determine plugin name from URL %q", repoURL)
 	}
+	name, err := validatePluginName(name)
+	if err != nil {
+		return fmt.Errorf("invalid plugin name derived from URL %q: %w", repoURL, err)
+	}
 
 	destDir := filepath.Join(root, name)
 	if _, err := os.Stat(destDir); err == nil {
@@ -53,6 +60,10 @@ func Remove(name string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return fmt.Errorf("plugin name is required")
+	}
+	name, err := validatePluginName(name)
+	if err != nil {
+		return fmt.Errorf("invalid plugin name %q: %w", name, err)
 	}
 
 	path := filepath.Join(PluginDir(), name)
@@ -120,4 +131,30 @@ func pluginNameFromRepoURL(repoURL string) string {
 	base = filepath.Base(base)
 	base = strings.TrimSuffix(base, ".git")
 	return strings.TrimSpace(base)
+}
+
+func validatePluginName(name string) (string, error) {
+	cleaned := strings.TrimSpace(name)
+	if cleaned == "" {
+		return "", fmt.Errorf("plugin name is required")
+	}
+	if filepath.Clean(cleaned) != cleaned {
+		return "", fmt.Errorf("plugin name contains unsafe path elements")
+	}
+	if strings.ContainsRune(cleaned, os.PathSeparator) {
+		return "", fmt.Errorf("plugin name must not contain path separators")
+	}
+	if os.PathSeparator != '/' && strings.ContainsRune(cleaned, '/') {
+		return "", fmt.Errorf("plugin name must not contain path separators")
+	}
+	if os.PathSeparator != '\\' && strings.ContainsRune(cleaned, '\\') {
+		return "", fmt.Errorf("plugin name must not contain path separators")
+	}
+	if cleaned == "." || cleaned == ".." {
+		return "", fmt.Errorf("plugin name must not be %q", cleaned)
+	}
+	if !pluginNameRe.MatchString(cleaned) {
+		return "", fmt.Errorf("plugin name must match %s", pluginNameRe.String())
+	}
+	return cleaned, nil
 }

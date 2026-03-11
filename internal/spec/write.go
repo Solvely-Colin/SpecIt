@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"gopkg.in/yaml.v3"
 )
@@ -16,7 +17,7 @@ func (s *Spec) Save(path string) error {
 		return fmt.Errorf("marshal spec: %w", err)
 	}
 
-	if err := os.WriteFile(path, data, 0o644); err != nil {
+	if err := writeFileAtomic(path, data, 0o644); err != nil {
 		return fmt.Errorf("write spec file %q: %w", path, err)
 	}
 
@@ -85,6 +86,14 @@ func (s *Spec) Marshal() ([]byte, error) {
 		appendMapValue(root, "phases", n)
 	}
 
+	if s.Planning != nil {
+		n, err := encodeNode(s.Planning)
+		if err != nil {
+			return nil, fmt.Errorf("encode planning: %w", err)
+		}
+		appendMapValue(root, "planning", n)
+	}
+
 	if s.Agents != nil {
 		n, err := encodeNode(s.Agents)
 		if err != nil {
@@ -134,4 +143,38 @@ func appendMapValue(mapping *yaml.Node, key string, value *yaml.Node) {
 
 func scalarNode(v string) *yaml.Node {
 	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: v}
+}
+
+func writeFileAtomic(path string, data []byte, perm os.FileMode) (err error) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+
+	tmp, err := os.CreateTemp(dir, ".specit-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	defer func() {
+		if err != nil {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if _, err = tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err = tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err = tmp.Close(); err != nil {
+		return err
+	}
+	if err = os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	return nil
 }

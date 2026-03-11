@@ -22,3 +22,9 @@ coverage.html
 
 # Build
 dist/
+
+# Cache
+.gocache/
+
+# Generated spec (user-specific)
+.spec

@@ -3,7 +3,9 @@ package validate
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -402,15 +404,19 @@ func countLines(path string) (int, error) {
 	}
 	defer f.Close()
 
-	scanner := bufio.NewScanner(f)
-	buf := make([]byte, 0, 64*1024)
-	scanner.Buffer(buf, 1024*1024)
+	reader := bufio.NewReaderSize(f, 64*1024)
 	count := 0
-	for scanner.Scan() {
-		count++
-	}
-	if err := scanner.Err(); err != nil {
-		return 0, err
+	for {
+		line, readErr := reader.ReadString('\n')
+		if len(line) > 0 {
+			count++
+		}
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				break
+			}
+			return 0, readErr
+		}
 	}
 
 	return count, nil
@@ -464,13 +470,14 @@ func scanFileForAny(path string, patterns []string, caseInsensitive bool) (int, 
 		}
 	}
 
-	scanner := bufio.NewScanner(f)
-	buf := make([]byte, 0, 64*1024)
-	scanner.Buffer(buf, 1024*1024)
+	reader := bufio.NewReaderSize(f, 64*1024)
 	lineNo := 0
-	for scanner.Scan() {
+	for {
+		line, readErr := reader.ReadString('\n')
+		if len(line) == 0 && errors.Is(readErr, io.EOF) {
+			break
+		}
 		lineNo++
-		line := scanner.Text()
 		candidate := line
 		if caseInsensitive {
 			candidate = strings.ToLower(line)
@@ -480,10 +487,12 @@ func scanFileForAny(path string, patterns []string, caseInsensitive bool) (int, 
 				return lineNo, patterns[i], nil
 			}
 		}
-	}
-
-	if err := scanner.Err(); err != nil {
-		return 0, "", err
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				break
+			}
+			return 0, "", readErr
+		}
 	}
 
 	return 0, "", nil
@@ -688,10 +697,6 @@ func databaseDepsFromPackage(pkg struct {
 		"mongoose":       "MongoDB",
 		"redis":          "Redis",
 		"ioredis":        "Redis",
-		"@prisma/client": "Prisma",
-		"prisma":         "Prisma",
-		"drizzle-orm":    "Drizzle",
-		"drizzle-kit":    "Drizzle",
 	}
 
 	result := map[string]string{}

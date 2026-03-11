@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -8,6 +9,12 @@ import (
 )
 
 var loadingFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+var loadingStages = []string{
+	"Authenticating provider session",
+	"Inspecting repo structure",
+	"Detecting languages, frameworks, and data stores",
+	"Building interview context",
+}
 
 // tickMsg drives the spinner animation.
 type tickMsg time.Time
@@ -21,6 +28,7 @@ type LoadingModel struct {
 	height   int
 	provider string
 	frame    int
+	stage    int
 }
 
 // NewLoadingModel creates a loading screen that shows while connecting.
@@ -48,6 +56,9 @@ func (m *LoadingModel) Update(msg tea.Msg) (ScreenModel, tea.Cmd) {
 
 	case tickMsg:
 		m.frame++
+		if m.frame%7 == 0 {
+			m.stage = (m.stage + 1) % len(loadingStages)
+		}
 		return m, tickCmd()
 
 	case tea.KeyMsg:
@@ -70,9 +81,10 @@ func (m *LoadingModel) View() string {
 	spinner := m.theme.Primary.Render(loadingFrames[m.frame%len(loadingFrames)])
 
 	line1 := spinner + "  " + m.theme.Body.Render("Connecting to "+m.provider+"...")
-	line2 := m.theme.Dim.Render("Scanning project for languages, frameworks, and structure")
+	line2 := m.theme.Dim.Render(loadingStages[m.stage])
+	progress := m.renderProgressBar()
 
-	content := lipgloss.JoinVertical(lipgloss.Center, line1, "", line2)
+	content := lipgloss.JoinVertical(lipgloss.Center, line1, "", line2, "", progress)
 
 	panelWidth := clamp(48, int(0.5*float64(m.width)), 72)
 	panelTop := renderTitledPanelTop("◈ Initializing", m.theme.Colors.Primary, m.theme.Colors.Primary, panelWidth)
@@ -89,6 +101,23 @@ func (m *LoadingModel) View() string {
 
 	centered := lipgloss.Place(m.width, m.height-2, lipgloss.Center, lipgloss.Center, panel)
 	return lipgloss.JoinVertical(lipgloss.Left, headerBar, centered, statusBar)
+}
+
+func (m *LoadingModel) renderProgressBar() string {
+	total := len(loadingFrames)
+	idx := m.frame % total
+	if total <= 1 {
+		return ""
+	}
+	filled := int(float64(idx+1) / float64(total) * 20)
+	if filled < 1 {
+		filled = 1
+	}
+	if filled > 20 {
+		filled = 20
+	}
+	bar := strings.Repeat("█", filled) + strings.Repeat("░", 20-filled)
+	return m.theme.Secondary.Render(bar)
 }
 
 // tickCmd returns a tea.Cmd that fires a tickMsg after a short interval.

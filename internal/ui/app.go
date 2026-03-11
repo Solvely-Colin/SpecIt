@@ -1,9 +1,12 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -62,6 +65,8 @@ type providerReadyMsg struct {
 	err      error
 }
 
+type doneAutoQuitMsg struct{}
+
 // transitionTo returns a tea.Cmd that emits a screenTransitionMsg.
 func transitionTo(s Screen) tea.Cmd {
 	return func() tea.Msg {
@@ -84,6 +89,7 @@ type App struct {
 	// Shared state carried between screens.
 	provider      *ai.DetectedProvider
 	providerLabel string
+	bootstrapWarn string
 	client        ai.Client
 	detected      *detect.DetectedStack
 }
@@ -136,14 +142,30 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		provider := msg.provider
 		loadCmd := func() tea.Msg {
 			client := buildClient(provider)
-			d, _ := detect.New(".").Scan()
-			return providerReadyMsg{client: client, detected: d}
+			d, scanErr := detect.New(".").Scan()
+			var warnParts []string
+			if scanErr != nil {
+				warnParts = append(warnParts, "stack scan unavailable")
+			}
+			if client == nil {
+				warnParts = append(warnParts, "AI client unavailable (offline mode)")
+			}
+			var err error
+			if len(warnParts) > 0 {
+				err = errors.New(strings.Join(warnParts, "; "))
+			}
+			return providerReadyMsg{client: client, detected: d, err: err}
 		}
 		return a, tea.Batch(initCmd, loadCmd)
 
 	case providerReadyMsg:
 		a.client = msg.client
 		a.detected = msg.detected
+		if msg.err != nil {
+			a.bootstrapWarn = msg.err.Error()
+		} else {
+			a.bootstrapWarn = ""
+		}
 		return a, a.switchScreen(ScreenInterview)
 	}
 
@@ -182,15 +204,23 @@ func (a *App) switchScreen(s Screen) tea.Cmd {
 	case ScreenProviderSelect:
 		a.active = NewProviderModel(a.theme, a.width, a.height)
 	case ScreenInterview:
-		a.active = NewInterviewModel(a.theme, a.width, a.height, a.client, a.detected, a.providerLabel)
+		a.active = NewInterviewModel(a.theme, a.width, a.height, a.client, a.detected, a.providerLabel, a.bootstrapWarn)
+	case ScreenPreview:
+		a.active = NewPreviewModel(a.theme, a.width, a.height)
+	case ScreenDone:
+		a.active = NewDoneModel(a.theme, a.width, a.height)
 	default:
-		// Interview, Preview, and Done all land here for now.
 		a.active = NewDoneModel(a.theme, a.width, a.height)
 	}
 	return a.active.Init()
 }
 
 func buildClient(provider ai.DetectedProvider) ai.Client {
+	// Demo mode: keep the interview fully offline and deterministic.
+	if os.Getenv("SPECIT_OFFLINE_DEMO") == "1" {
+		return nil
+	}
+
 	// If the provider carries a resolved API key (from env var or OAuth), use it.
 	key := provider.APIKey
 
@@ -244,6 +274,11 @@ func buildClient(provider ai.DetectedProvider) ai.Client {
 
 // RunApp starts the Bubble Tea program in fullscreen mode.
 func RunApp() error {
+	stdinInfo, stdinErr := os.Stdin.Stat()
+	stdoutInfo, stdoutErr := os.Stdout.Stat()
+	if stdinErr != nil || stdoutErr != nil || (stdinInfo.Mode()&os.ModeCharDevice) == 0 || (stdoutInfo.Mode()&os.ModeCharDevice) == 0 {
+		return fmt.Errorf("specit init requires an interactive terminal (TTY)")
+	}
 	p := tea.NewProgram(NewApp(), tea.WithAltScreen(), tea.WithMouseAllMotion())
 	if _, err := p.Run(); err != nil {
 		return fmt.Errorf("specit ui: %w", err)
@@ -252,23 +287,34 @@ func RunApp() error {
 }
 
 // ---------------------------------------------------------------------------
-// DoneModel — placeholder "Coming Soon" screen
+// DoneModel
 // ---------------------------------------------------------------------------
 
-// DoneModel shows a simple message when landing on an unimplemented screen.
+// DoneModel shows completion details and post-interview actions.
 type DoneModel struct {
-	theme  Theme
-	width  int
-	height int
+	theme       Theme
+	width       int
+	height      int
+	viewRect    mouseRect
+	restartRect mouseRect
+	previewRect mouseRect
+	quitRect    mouseRect
 }
 
-// NewDoneModel creates the placeholder screen.
+// NewDoneModel creates the completion screen.
 func NewDoneModel(t Theme, w, h int) *DoneModel {
 	return &DoneModel{theme: t, width: w, height: h}
 }
 
 // Init satisfies ScreenModel.
-func (m *DoneModel) Init() tea.Cmd { return nil }
+func (m *DoneModel) Init() tea.Cmd {
+	if !isAutoInterviewDemo() {
+		return nil
+	}
+	return tea.Tick(1500*time.Millisecond, func(time.Time) tea.Msg {
+		return doneAutoQuitMsg{}
+	})
+}
 
 // Update satisfies ScreenModel.
 func (m *DoneModel) Update(msg tea.Msg) (ScreenModel, tea.Cmd) {
@@ -276,13 +322,39 @@ func (m *DoneModel) Update(msg tea.Msg) (ScreenModel, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
+	case doneAutoQuitMsg:
+		return m, tea.Quit
+	case tea.MouseMsg:
+		return m, m.handleMouse(msg)
 	case tea.KeyMsg:
 		switch msg.String() {
-		case "q", "esc":
+		case "q":
 			return m, tea.Quit
+		case "esc":
+			return m, transitionTo(ScreenPreview)
+		case "v", "p":
+			return m, transitionTo(ScreenPreview)
+		case "r":
+			return m, transitionTo(ScreenProviderSelect)
 		}
 	}
 	return m, nil
+}
+
+func (m *DoneModel) handleMouse(msg tea.MouseMsg) tea.Cmd {
+	if msg.Action != tea.MouseActionPress || msg.Button != tea.MouseButtonLeft {
+		return nil
+	}
+	switch {
+	case m.previewRect.contains(msg.X, msg.Y):
+		return transitionTo(ScreenPreview)
+	case m.restartRect.contains(msg.X, msg.Y):
+		return transitionTo(ScreenProviderSelect)
+	case m.quitRect.contains(msg.X, msg.Y):
+		return tea.Quit
+	default:
+		return nil
+	}
 }
 
 // View satisfies ScreenModel.
@@ -291,17 +363,58 @@ func (m *DoneModel) View() string {
 		return ""
 	}
 
-	title := m.theme.Title.Render("✨ Coming Soon")
-	body := m.theme.Dim.Render("The interview experience is being crafted.")
-	hint := m.theme.Dim.Render("Press q to quit")
+	headerBar := renderAppHeaderBar(m.theme, m.width, "Complete")
+	topSep := m.theme.Separator.Render(strings.Repeat("─", m.width))
+	specPath := filepath.Join(".", ".spec")
+	specStatus := m.theme.Warning.Render("No .spec file found")
+	if stat, err := os.Stat(specPath); err == nil {
+		stamp := stat.ModTime().Format(time.RFC822)
+		specStatus = m.theme.Success.Render(fmt.Sprintf("Saved %s (%d bytes, %s)", specPath, stat.Size(), stamp))
+	}
 
-	content := lipgloss.JoinVertical(lipgloss.Center,
+	title := m.theme.Title.Render("✨ Interview Complete")
+	body := m.theme.Body.Render("Your spec is ready. You can inspect, restart, or exit.")
+	hints := lipgloss.JoinVertical(lipgloss.Left,
+		m.theme.Dim.Render("v / esc  view full .spec"),
+		m.theme.Dim.Render("r        restart provider selection"),
+		m.theme.Dim.Render("q        quit"),
+	)
+
+	inner := lipgloss.JoinVertical(lipgloss.Left,
 		title,
 		"",
 		body,
 		"",
-		hint,
+		specStatus,
+		"",
+		hints,
 	)
+	panelWidth := clamp(56, int(0.58*float64(m.width)), 92)
+	panelTop := renderTitledPanelTop("◇ Next Actions", m.theme.Colors.Primary, m.theme.Colors.Primary, panelWidth)
+	panelBody := m.theme.Panel.Copy().
+		BorderTop(false).
+		BorderForeground(m.theme.Colors.Primary).
+		Width(panelWidth - m.theme.Panel.GetHorizontalFrameSize()).
+		Render(inner)
+	panel := lipgloss.JoinVertical(lipgloss.Left, panelTop, panelBody)
+	m.updateDoneHitZones(panelWidth, panel)
+	statusBar := renderAppStatusBar(m.theme, m.width, [][2]string{
+		{"v", "view spec"},
+		{"r", "restart"},
+		{"q", "quit"},
+	}, "")
+	centered := lipgloss.Place(m.width, m.height-2, lipgloss.Center, lipgloss.Center, panel)
+	return lipgloss.JoinVertical(lipgloss.Left, headerBar, topSep, centered, statusBar)
+}
 
-	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, content)
+func (m *DoneModel) updateDoneHitZones(panelWidth int, panel string) {
+	panelH := lipgloss.Height(panel)
+	panelX := max(0, (m.width-panelWidth)/2)
+	panelY := 2 + max(0, (m.height-2-panelH)/2)
+	m.viewRect = mouseRect{x: panelX, y: panelY, w: panelWidth, h: panelH}
+
+	hintStartY := panelY + 9 // panel top + padding/header spacing to first hint
+	m.previewRect = mouseRect{x: panelX + 1, y: hintStartY, w: panelWidth - 2, h: 1}
+	m.restartRect = mouseRect{x: panelX + 1, y: hintStartY + 1, w: panelWidth - 2, h: 1}
+	m.quitRect = mouseRect{x: panelX + 1, y: hintStartY + 2, w: panelWidth - 2, h: 1}
 }

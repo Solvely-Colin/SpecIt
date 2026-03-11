@@ -1,0 +1,96 @@
+#!/usr/bin/env expect -f
+
+set timeout 20
+log_user 1
+
+if {$argc < 2} {
+    puts stderr "usage: auto_interview.expect <specit-bin> <project-dir>"
+    exit 2
+}
+
+set specit [lindex $argv 0]
+set projectDir [lindex $argv 1]
+
+proc send_slow {text {minDelay 16} {maxDelay 36}} {
+    foreach char [split $text ""] {
+        send -- $char
+        set delay [expr {$minDelay + int(rand() * ($maxDelay - $minDelay + 1))}]
+        after $delay
+    }
+}
+
+proc send_line {text} {
+    send_slow $text
+    send -- "\r"
+}
+
+if {![info exists env(OPENAI_API_KEY)] || $env(OPENAI_API_KEY) eq ""} {
+    set env(OPENAI_API_KEY) "sk-demo-key-not-real"
+}
+if {![info exists env(SPECIT_OFFLINE_DEMO)] || $env(SPECIT_OFFLINE_DEMO) eq ""} {
+    set env(SPECIT_OFFLINE_DEMO) "1"
+}
+set env(TERM) "xterm-256color"
+
+cd $projectDir
+spawn $specit init --force
+
+# Robust startup progression:
+# first Enter skips splash (or selects provider if already there),
+# second Enter confirms provider selection.
+puts stderr "expect: launching specit and advancing past splash/provider"
+after 1200
+send -- "\r"
+after 1200
+send -- "\r"
+after 900
+send -- "\r"
+
+# Wait for interview screen to settle.
+puts stderr "expect: waiting for interview screen"
+after 4500
+
+set answers {
+    "We're building CozyList, a shared planning app for friends to make weekend plans without group-chat chaos."
+    "Main users are friend groups, roommates, couples, and local communities organizing real-life hangouts."
+    "The core problem is planning in chat is noisy; decisions get buried and nobody remembers who is bringing what."
+    "For v1, success means groups can decide time, place, and responsibilities in one clean flow."
+    "We'll use TypeScript and Next.js for the app, Postgres for durable data, and Redis for quick reminders."
+    "Architecture is a modular monolith with clear modules for events, invites, summaries, and reminder jobs."
+    "Flow is create plan -> invite friends -> vote and confirm -> send reminder with final details."
+    "We'll deploy web on Vercel and use managed Postgres/Redis so setup stays simple."
+    "Constraints: keep the UX lightweight, avoid dark patterns, and keep each feature understandable in under a minute."
+    "Performance goal is primary screens loading under two seconds with interactions that feel instant."
+    "Privacy baseline is private groups by default, minimal personal data collection, and no selling user data."
+    "Accessibility baseline is keyboard-friendly flows, strong contrast, and clear language for all skill levels."
+    "That summary matches what we want: lightweight planning, clear decisions, and friendly collaboration."
+    "Looks good to finalize and generate the single spec plus exports."
+    "/done"
+}
+
+foreach answer $answers {
+    puts stderr "expect: answer -> $answer"
+    send_line $answer
+    after 1700
+}
+
+# Give completion transitions time, then force a clean global quit.
+puts stderr "expect: finishing run and quitting app"
+after 7000
+send -- "\x03"
+
+expect {
+    eof {
+        exit 0
+    }
+    timeout {
+        # Fallback in case the first quit key misses focus timing.
+        send -- "\x03"
+        after 800
+        send -- "q"
+        expect {
+            eof { exit 0 }
+            timeout { exit 1 }
+        }
+    }
+}

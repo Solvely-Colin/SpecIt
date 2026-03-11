@@ -170,13 +170,11 @@ func geminiAuthorize(state, challenge string) (string, error) {
 		query := r.URL.Query()
 		if query.Get("state") != state {
 			http.Error(w, "state mismatch", http.StatusBadRequest)
-			geminiSendCallbackResult(callbackCh, geminiCallbackResult{Err: fmt.Errorf("gemini oauth: state mismatch")})
 			return
 		}
 		code := strings.TrimSpace(query.Get("code"))
 		if code == "" {
 			http.Error(w, "missing code", http.StatusBadRequest)
-			geminiSendCallbackResult(callbackCh, geminiCallbackResult{Err: fmt.Errorf("gemini oauth: missing authorization code")})
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

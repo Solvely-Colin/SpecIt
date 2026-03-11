@@ -10,6 +10,7 @@ import (
 )
 
 var initForce bool
+var initDemo bool
 
 var initCmd = &cobra.Command{
 	Use:   "init",
@@ -24,11 +25,24 @@ var initCmd = &cobra.Command{
 			}
 		}
 
+		if initDemo {
+			if os.Getenv("SPECIT_AUTO_INTERVIEW") == "" {
+				_ = os.Setenv("SPECIT_AUTO_INTERVIEW", "1")
+			}
+			if os.Getenv("SPECIT_OFFLINE_DEMO") == "" {
+				_ = os.Setenv("SPECIT_OFFLINE_DEMO", "1")
+			}
+			if os.Getenv("OPENAI_API_KEY") == "" {
+				_ = os.Setenv("OPENAI_API_KEY", "sk-demo-key-not-real")
+			}
+		}
+
 		return ui.RunApp()
 	},
 }
 
 func init() {
 	initCmd.Flags().BoolVar(&initForce, "force", false, "Overwrite existing .spec without warning")
+	initCmd.Flags().BoolVar(&initDemo, "demo", false, "Run in automated TUI demo mode for recordings")
 	rootCmd.AddCommand(initCmd)
 }

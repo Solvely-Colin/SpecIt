@@ -105,16 +105,16 @@ func DetectFormatFromPath(path string) (Format, bool) {
 }
 
 func pathExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode()&os.ModeSymlink == 0
 }
 
 func pathIsFile(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && !info.IsDir()
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode()&os.ModeSymlink == 0 && !info.IsDir()
 }
 
 func pathIsDir(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.IsDir()
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode()&os.ModeSymlink == 0 && info.IsDir()
 }

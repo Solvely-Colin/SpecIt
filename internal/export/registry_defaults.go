@@ -8,5 +8,8 @@ func DefaultRegistry() *Registry {
 	r.Register(NewWindsurfExporter())
 	r.Register(NewClineExporter())
 	r.Register(NewCopilotExporter())
+	for _, exporter := range NewPlanningExporters() {
+		r.Register(exporter)
+	}
 	return r
 }

@@ -28,6 +28,9 @@ type Spec struct {
 	// Phases is an optional ordered build plan.
 	Phases []Phase `yaml:"phases,omitempty" json:"phases,omitempty"`
 
+	// Planning stores framework-specific planning profiles derived from the same project context.
+	Planning *Planning `yaml:"planning,omitempty" json:"planning,omitempty"`
+
 	// Agents defines optional multi-agent boundaries and coordination.
 	Agents *Agents `yaml:"agents,omitempty" json:"agents,omitempty"`
 
@@ -119,6 +122,23 @@ type Phase struct {
 	Status      string   `yaml:"status,omitempty" json:"status,omitempty"` // planned, in_progress, done
 }
 
+// Planning stores named planning profiles so users can switch frameworks without re-interviewing.
+type Planning struct {
+	ActiveProfile string            `yaml:"active_profile,omitempty" json:"active_profile,omitempty"`
+	Profiles      []PlanningProfile `yaml:"profiles,omitempty" json:"profiles,omitempty"`
+}
+
+// PlanningProfile captures framework-specific plan preferences and handoff outputs.
+type PlanningProfile struct {
+	ID           string   `yaml:"id,omitempty" json:"id,omitempty"`
+	Framework    string   `yaml:"framework" json:"framework"`
+	Label        string   `yaml:"label,omitempty" json:"label,omitempty"`
+	Summary      string   `yaml:"summary,omitempty" json:"summary,omitempty"`
+	Goals        []string `yaml:"goals,omitempty" json:"goals,omitempty"`
+	Constraints  []string `yaml:"constraints,omitempty" json:"constraints,omitempty"`
+	Deliverables []string `yaml:"deliverables,omitempty" json:"deliverables,omitempty"`
+}
+
 // Agents defines multi-agent boundaries and coordination rules.
 type Agents struct {
 	Boundaries []AgentBoundary `yaml:"boundaries,omitempty" json:"boundaries,omitempty"`
@@ -130,4 +150,22 @@ type AgentBoundary struct {
 	Name   string   `yaml:"name" json:"name"`
 	Owns   []string `yaml:"owns,omitempty" json:"owns,omitempty"`
 	Avoids []string `yaml:"avoids,omitempty" json:"avoids,omitempty"`
+}
+
+func (s *Spec) ActivePlanningProfile() *PlanningProfile {
+	if s == nil || s.Planning == nil || len(s.Planning.Profiles) == 0 {
+		return nil
+	}
+
+	active := s.Planning.ActiveProfile
+	if active != "" {
+		for i := range s.Planning.Profiles {
+			profile := &s.Planning.Profiles[i]
+			if profile.ID == active {
+				return profile
+			}
+		}
+	}
+
+	return &s.Planning.Profiles[0]
 }

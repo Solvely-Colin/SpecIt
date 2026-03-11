@@ -59,6 +59,7 @@ func (e *AgentsExporter) Export(s *spec.Spec) (*Result, error) {
 	writeAgentsStyle(&b, s.Style)
 	writeAgentsConstraints(&b, s.Constraints)
 	writeAgentsDomain(&b, s.Domain)
+	writePlanningProfileSection(&b, s.ActivePlanningProfile(), "Planning Profile")
 
 	if len(s.Phases) > 0 {
 		b.WriteString("## Delivery Phases\n")

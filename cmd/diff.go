@@ -25,7 +25,12 @@ var diffCmd = &cobra.Command{
 			return err
 		}
 
-		report, err := diff.Analyze(s, ".")
+		projectRoot, err := projectRootFromSpecPath(diffFile)
+		if err != nil {
+			return fmt.Errorf("resolve project root from --file path: %w", err)
+		}
+
+		report, err := diff.Analyze(s, projectRoot)
 		if err != nil {
 			return err
 		}

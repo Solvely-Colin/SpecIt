@@ -137,6 +137,8 @@ func (e *ClaudeExporter) Export(s *spec.Spec) (*Result, error) {
 		b.WriteString("\n")
 	}
 
+	writePlanningProfileSection(&b, s.ActivePlanningProfile(), "Planning Profile")
+
 	if s.Constraints != nil && hasConstraintData(s.Constraints) {
 		b.WriteString("## Constraints\n")
 		if len(s.Constraints.Always) > 0 {

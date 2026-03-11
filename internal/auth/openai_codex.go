@@ -137,13 +137,11 @@ func openAICodexAuthorizeCode(state, challenge string) (string, error) {
 		query := r.URL.Query()
 		if query.Get("state") != state {
 			http.Error(w, "state mismatch", http.StatusBadRequest)
-			openAICodexSendCallback(callbackCh, openAICallbackResult{Err: fmt.Errorf("openai codex oauth: state mismatch")})
 			return
 		}
 		code := strings.TrimSpace(query.Get("code"))
 		if code == "" {
 			http.Error(w, "missing code", http.StatusBadRequest)
-			openAICodexSendCallback(callbackCh, openAICallbackResult{Err: fmt.Errorf("openai codex oauth: missing authorization code")})
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

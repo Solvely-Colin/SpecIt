@@ -59,7 +59,7 @@ func (AnthropicProvider) Login() (*AuthResult, error) {
 	}
 
 	fmt.Fprintf(os.Stdout, "  If the browser didn't open, visit:\n  %s\n\n", authURL)
-	fmt.Fprintf(os.Stdout, "  After authorizing, copy the redirected URL (contains code#state) and paste below.\n")
+	fmt.Fprintf(os.Stdout, "  After authorizing, copy the redirected URL (or code/state response) and paste below.\n")
 
 	fmt.Fprintf(os.Stdout, "\n  ▸ Paste here: ")
 	scanner := bufio.NewScanner(os.Stdin)
@@ -157,9 +157,28 @@ func anthropicBuildAuthorizeURL(challenge, state string) (string, error) {
 
 func anthropicParseUserInput(input string) (string, string, error) {
 	trimmed := strings.TrimSpace(input)
+	if trimmed == "" {
+		return "", "", fmt.Errorf("empty authorization response")
+	}
+
+	if parsedURL, err := url.Parse(trimmed); err == nil && parsedURL.Scheme != "" && parsedURL.Host != "" {
+		if code, state := anthropicExtractCodeAndState(parsedURL.Query(), parsedURL.Fragment); code != "" && state != "" {
+			return code, state, nil
+		}
+	}
+
+	rawValues := strings.TrimPrefix(strings.TrimPrefix(trimmed, "#"), "?")
+	if strings.Contains(rawValues, "=") {
+		if values, err := url.ParseQuery(rawValues); err == nil {
+			if code, state := anthropicCodeAndStateFromValues(values); code != "" && state != "" {
+				return code, state, nil
+			}
+		}
+	}
+
 	parts := strings.SplitN(trimmed, "#", 2)
 	if len(parts) != 2 {
-		return "", "", fmt.Errorf("expected code#state format")
+		return "", "", fmt.Errorf("expected redirected URL, query string, or code#state format")
 	}
 
 	code := strings.TrimSpace(parts[0])
@@ -169,6 +188,28 @@ func anthropicParseUserInput(input string) (string, string, error) {
 	}
 
 	return code, state, nil
+}
+
+func anthropicExtractCodeAndState(query url.Values, fragment string) (string, string) {
+	if code, state := anthropicCodeAndStateFromValues(query); code != "" && state != "" {
+		return code, state
+	}
+
+	fragment = strings.TrimPrefix(strings.TrimSpace(fragment), "#")
+	if fragment == "" {
+		return "", ""
+	}
+	values, err := url.ParseQuery(fragment)
+	if err != nil {
+		return "", ""
+	}
+	return anthropicCodeAndStateFromValues(values)
+}
+
+func anthropicCodeAndStateFromValues(values url.Values) (string, string) {
+	code := strings.TrimSpace(values.Get("code"))
+	state := strings.TrimSpace(values.Get("state"))
+	return code, state
 }
 
 func anthropicExchangeCode(code, state, verifier string) (*anthropicTokenResponse, error) {

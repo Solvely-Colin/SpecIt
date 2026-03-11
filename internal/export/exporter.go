@@ -15,6 +15,9 @@ const (
 	FormatWindsurf Format = "windsurf"
 	FormatCline    Format = "cline"
 	FormatCopilot  Format = "copilot"
+	FormatSpecIt   Format = "specit"
+	FormatGSD      Format = "gsd"
+	FormatGSD2     Format = "gsd-2"
 )
 
 // Result is the output of an export operation.

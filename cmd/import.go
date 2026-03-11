@@ -2,10 +2,12 @@ package cmd
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -61,6 +63,14 @@ var importCmd = &cobra.Command{
 		if result.Version == "" {
 			result.Version = "1.0"
 		}
+
+		if !importMerge && pathExists(importOutput) {
+			backupPath, err := backupFile(importOutput)
+			if err != nil {
+				return fmt.Errorf("backup existing output %q: %w", importOutput, err)
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "✓ Backed up existing %s to %s\n", importOutput, backupPath)
+		}
 		if err := result.Save(importOutput); err != nil {
 			return err
 		}
@@ -109,6 +119,10 @@ func resolveImportSources() ([]importer.DetectedSource, error) {
 }
 
 func importSource(impl importer.Importer, sourcePath string) (*spec.Spec, error) {
+	if isSymlink(sourcePath) {
+		return nil, fmt.Errorf("refusing to import from symlinked source %q", sourcePath)
+	}
+
 	if isDir(sourcePath) {
 		if impl.Format() != importer.FormatCursor {
 			return nil, fmt.Errorf("directory source is only supported for cursor rules")
@@ -134,6 +148,9 @@ func importSource(impl importer.Importer, sourcePath string) (*spec.Spec, error)
 		merged := &spec.Spec{Version: "1.0"}
 		for _, name := range names {
 			path := filepath.Join(sourcePath, name)
+			if isSymlink(path) {
+				return nil, fmt.Errorf("refusing to import from symlinked source file %q", path)
+			}
 			data, err := os.ReadFile(path)
 			if err != nil {
 				return nil, fmt.Errorf("read %q: %w", path, err)
@@ -419,4 +436,32 @@ func pathExists(path string) bool {
 func isDir(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.IsDir()
+}
+
+func isSymlink(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return false
+	}
+	return info.Mode()&os.ModeSymlink != 0
+}
+
+func backupFile(path string) (string, error) {
+	src, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer src.Close()
+
+	backupPath := fmt.Sprintf("%s.bak.%s", path, time.Now().UTC().Format("20060102T150405Z"))
+	dst, err := os.OpenFile(backupPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return "", err
+	}
+	defer dst.Close()
+
+	if _, err := io.Copy(dst, src); err != nil {
+		return "", err
+	}
+	return backupPath, nil
 }

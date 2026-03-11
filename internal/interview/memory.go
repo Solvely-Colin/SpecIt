@@ -9,8 +9,9 @@ type Memory struct {
 }
 
 type MemoryUpdate struct {
-	Summary     string   `yaml:"summary"`
-	OpenThreads []string `yaml:"open_threads"`
+	Summary         string   `yaml:"summary"`
+	OpenThreads     []string `yaml:"open_threads"`
+	ResolvedThreads []string `yaml:"resolved_threads"`
 }
 
 func (m *Memory) UpdateFromExtraction(sectionID SectionID, update MemoryUpdate) {
@@ -21,7 +22,17 @@ func (m *Memory) UpdateFromExtraction(sectionID SectionID, update MemoryUpdate) 
 		m.SummaryBySection[sectionID] = strings.TrimSpace(update.Summary)
 	}
 
-	if len(update.OpenThreads) == 0 {
+	// Remove resolved threads first.
+	resolved := map[string]struct{}{}
+	for _, item := range update.ResolvedThreads {
+		clean := strings.TrimSpace(item)
+		if clean != "" {
+			resolved[clean] = struct{}{}
+			resolved[strings.ToLower(clean)] = struct{}{}
+		}
+	}
+
+	if len(update.OpenThreads) == 0 && len(resolved) == 0 {
 		return
 	}
 
@@ -30,6 +41,12 @@ func (m *Memory) UpdateFromExtraction(sectionID SectionID, update MemoryUpdate) 
 	for _, item := range m.OpenThreads {
 		clean := strings.TrimSpace(item)
 		if clean == "" {
+			continue
+		}
+		if _, ok := resolved[clean]; ok {
+			continue
+		}
+		if _, ok := resolved[strings.ToLower(clean)]; ok {
 			continue
 		}
 		if _, ok := seen[clean]; ok {
