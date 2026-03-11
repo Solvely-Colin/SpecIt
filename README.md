@@ -222,21 +222,6 @@ specit planning list
 
 Exports automatically use the active profile to generate framework-specific planning artifacts.
 
-## Plugins
-
-Extend SpecIt with community exporters, validators, and interview extensions:
-
-```bash
-# Install a plugin from a git repo
-specit plugin add github.com/someone/specit-plugin-terraform
-
-# List installed plugins
-specit plugin list
-
-# Remove a plugin
-specit plugin remove terraform
-```
-
 ## TUI Shortcuts
 
 | Key | Action |
