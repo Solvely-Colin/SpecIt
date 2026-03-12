@@ -31,6 +31,8 @@ const (
 	modeComplete
 )
 
+const interviewInputCharLimit = 20000
+
 type interviewFocus int
 
 const (
@@ -204,7 +206,7 @@ func NewInterviewModel(t Theme, w, h int, client ai.Client, detected *detect.Det
 	in.FocusedStyle.Text = t.Body
 	in.BlurredStyle.Text = t.Dim
 	in.Cursor.Style = t.Primary.Bold(true)
-	in.CharLimit = 500
+	in.CharLimit = interviewInputCharLimit
 	in.SetWidth(max(24, w/2))
 	in.SetHeight(3)
 
