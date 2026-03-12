@@ -25,13 +25,13 @@ import (
 type interviewMode int
 
 const (
-	interviewInputCharLimit = 20000
-
 	modeStreaming interviewMode = iota
 	modeWaiting
 	modeExtracting
 	modeComplete
 )
+
+const interviewInputCharLimit = 20000
 
 type interviewFocus int
 
