@@ -68,6 +68,7 @@ func exportGSDv1(s *spec.Spec, profile spec.PlanningProfile, root string, format
 		root + "/REQUIREMENTS.md": renderGSDv1Requirements(s, now),
 		root + "/config.json":     renderGSDv1Config(),
 	}
+	mergeExportFiles(files, behaviorArtifactFiles(root, s))
 	return &Result{Format: format, Files: files}, nil
 }
 
@@ -124,6 +125,8 @@ func renderGSDv1Project(s *spec.Spec, profile spec.PlanningProfile, date string)
 		b.WriteString("- Define explicit boundaries\n")
 	}
 	b.WriteString("\n")
+
+	writeBehaviorFeatureSections(&b, "## Behavior Specs", behaviorFeatures(s), true)
 
 	// Context
 	if s.Domain != nil && strings.TrimSpace(s.Domain.Context) != "" {
@@ -232,6 +235,8 @@ func renderGSDv1Roadmap(s *spec.Spec, profile spec.PlanningProfile) string {
 		b.WriteString("Describe the journey from start to finish.")
 	}
 	b.WriteString("\n\n")
+
+	writeBehaviorScenarioSections(&b, "## Acceptance Scenarios", behaviorFeatures(s), "SCN")
 
 	phases := s.Phases
 	if len(phases) == 0 {
@@ -343,6 +348,8 @@ func renderGSDv1Requirements(s *spec.Spec, date string) string {
 	}
 	b.WriteString("\n")
 
+	writeBehaviorScenarioSections(&b, "## Executable Acceptance", behaviorFeatures(s), "BDD")
+
 	// Out of Scope
 	b.WriteString("## Out of Scope\n\n")
 	b.WriteString("| Feature | Reason |\n")
@@ -406,6 +413,7 @@ func exportGSD2(s *spec.Spec, profile spec.PlanningProfile, root string, format 
 		root + "/DECISIONS.md":    renderGSD2Decisions(s),
 		root + "/REQUIREMENTS.md": renderGSD2Requirements(s),
 	}
+	mergeExportFiles(files, behaviorArtifactFiles(root, s))
 	return &Result{Format: format, Files: files}, nil
 }
 
@@ -486,6 +494,8 @@ func renderGSD2Project(s *spec.Spec, profile spec.PlanningProfile) string {
 	// Capability Contract
 	b.WriteString("## Capability Contract\n\n")
 	b.WriteString("See `.gsd/REQUIREMENTS.md` for the explicit capability contract, requirement status, and coverage mapping.\n\n")
+
+	writeBehaviorFeatureSections(&b, "## Behavior Contract", behaviorFeatures(s), true)
 
 	// Milestone Sequence
 	b.WriteString("## Milestone Sequence\n\n")
@@ -683,6 +693,8 @@ func renderGSD2Requirements(s *spec.Spec) string {
 		b.WriteString("No active requirements defined yet.\n\n")
 	}
 
+	writeBehaviorScenarioSections(&b, "## Behavior Scenarios", behaviorFeatures(s), "B")
+
 	// Out of Scope
 	b.WriteString("## Out of Scope\n\n")
 	if len(s.Project.NonGoals) > 0 {
@@ -730,6 +742,7 @@ func exportSpecIt(s *spec.Spec, profile spec.PlanningProfile, root string, forma
 		root + "/STATE.md":     renderSpecItState(s, profile, now),
 		root + "/DECISIONS.md": renderSpecItDecisions(s, profile),
 	}
+	mergeExportFiles(files, behaviorArtifactFiles(root, s))
 	return &Result{Format: format, Files: files}, nil
 }
 
@@ -778,6 +791,7 @@ func renderSpecItProject(s *spec.Spec, profile spec.PlanningProfile) string {
 		writeBullets(&b, s.Project.NonGoals)
 		b.WriteString("\n")
 	}
+	writeBehaviorFeatureSections(&b, "## Behavior Specs", behaviorFeatures(s), true)
 	if s.Stack != nil {
 		writeAgentsStack(&b, s.Stack)
 	}
@@ -802,6 +816,8 @@ func renderSpecItRoadmap(s *spec.Spec, profile spec.PlanningProfile) string {
 		b.WriteString(profile.Summary)
 		b.WriteString("\n\n")
 	}
+
+	writeBehaviorScenarioSections(&b, "## Acceptance Scenarios", behaviorFeatures(s), "SCN")
 
 	phases := s.Phases
 	if len(phases) == 0 {
@@ -1112,4 +1128,359 @@ func architectureDecisionRows(architecture *spec.Architecture) []string {
 		rows = append(rows, fmt.Sprintf("| Structure: %s | Selected during specit interview | — |", architecture.Structure))
 	}
 	return rows
+}
+
+func behaviorFeatures(s *spec.Spec) []spec.BehaviorFeature {
+	if s == nil || s.Behaviors == nil || len(s.Behaviors.Features) == 0 {
+		return nil
+	}
+
+	out := make([]spec.BehaviorFeature, 0, len(s.Behaviors.Features))
+	for _, feature := range s.Behaviors.Features {
+		name := strings.TrimSpace(feature.Feature)
+		summary := strings.TrimSpace(feature.Summary)
+		actors := compactStrings(feature.Actors)
+		scenarios := make([]spec.BehaviorScenario, 0, len(feature.Scenarios))
+		for _, scenario := range feature.Scenarios {
+			if isEmptyBehaviorScenario(scenario) {
+				continue
+			}
+			scenario.Name = strings.TrimSpace(scenario.Name)
+			scenario.Goal = strings.TrimSpace(scenario.Goal)
+			scenario.Given = compactStrings(scenario.Given)
+			scenario.When = compactStrings(scenario.When)
+			scenario.Then = compactStrings(scenario.Then)
+			scenario.AcceptanceCriteria = compactStrings(scenario.AcceptanceCriteria)
+			scenario.TestLevel = strings.TrimSpace(scenario.TestLevel)
+			scenario.Priority = strings.TrimSpace(scenario.Priority)
+			scenarios = append(scenarios, scenario)
+		}
+		if name == "" && summary == "" && len(actors) == 0 && len(scenarios) == 0 {
+			continue
+		}
+		feature.Feature = name
+		feature.Summary = summary
+		feature.Actors = actors
+		feature.Scenarios = scenarios
+		out = append(out, feature)
+	}
+
+	return out
+}
+
+func writeBehaviorFeatureSections(b *strings.Builder, heading string, features []spec.BehaviorFeature, includeScenarios bool) {
+	if len(features) == 0 {
+		return
+	}
+
+	b.WriteString(heading)
+	b.WriteString("\n\n")
+	for _, feature := range features {
+		title := feature.Feature
+		if title == "" {
+			title = "Behavior Area"
+		}
+		b.WriteString("### ")
+		b.WriteString(title)
+		b.WriteString("\n")
+		if feature.Summary != "" {
+			b.WriteString(feature.Summary)
+			b.WriteString("\n")
+		}
+		if len(feature.Actors) > 0 {
+			b.WriteString("- Actors: ")
+			b.WriteString(strings.Join(feature.Actors, ", "))
+			b.WriteString("\n")
+		}
+		if includeScenarios && len(feature.Scenarios) > 0 {
+			b.WriteString("- Scenarios:\n")
+			for _, scenario := range feature.Scenarios {
+				b.WriteString("  - ")
+				b.WriteString(scenario.Name)
+				if scenario.Goal != "" {
+					b.WriteString(": ")
+					b.WriteString(scenario.Goal)
+				}
+				if scenario.TestLevel != "" || scenario.Priority != "" {
+					parts := make([]string, 0, 2)
+					if scenario.TestLevel != "" {
+						parts = append(parts, "level "+scenario.TestLevel)
+					}
+					if scenario.Priority != "" {
+						parts = append(parts, "priority "+scenario.Priority)
+					}
+					b.WriteString(" (")
+					b.WriteString(strings.Join(parts, ", "))
+					b.WriteString(")")
+				}
+				b.WriteString("\n")
+			}
+		}
+		b.WriteString("\n")
+	}
+}
+
+func writeBehaviorScenarioSections(b *strings.Builder, heading string, features []spec.BehaviorFeature, prefix string) {
+	if len(features) == 0 {
+		return
+	}
+
+	scenarioNumber := 1
+	b.WriteString(heading)
+	b.WriteString("\n\n")
+	for _, feature := range features {
+		for _, scenario := range feature.Scenarios {
+			id := fmt.Sprintf("%s-%02d", prefix, scenarioNumber)
+			title := scenario.Name
+			if title == "" {
+				title = "Acceptance scenario"
+			}
+			fmt.Fprintf(b, "### %s — %s\n", id, title)
+			if feature.Feature != "" {
+				b.WriteString("- Feature: ")
+				b.WriteString(feature.Feature)
+				b.WriteString("\n")
+			}
+			if scenario.Goal != "" {
+				b.WriteString("- Goal: ")
+				b.WriteString(scenario.Goal)
+				b.WriteString("\n")
+			}
+			if scenario.TestLevel != "" {
+				b.WriteString("- Test level: ")
+				b.WriteString(scenario.TestLevel)
+				b.WriteString("\n")
+			}
+			if scenario.Priority != "" {
+				b.WriteString("- Priority: ")
+				b.WriteString(scenario.Priority)
+				b.WriteString("\n")
+			}
+			writeBehaviorList(b, "Given", scenario.Given)
+			writeBehaviorList(b, "When", scenario.When)
+			writeBehaviorList(b, "Then", scenario.Then)
+			writeBehaviorList(b, "Acceptance criteria", scenario.AcceptanceCriteria)
+			b.WriteString("\n")
+			scenarioNumber++
+		}
+	}
+}
+
+func writeBehaviorList(b *strings.Builder, label string, values []string) {
+	if len(values) == 0 {
+		return
+	}
+	b.WriteString("- ")
+	b.WriteString(label)
+	b.WriteString(":\n")
+	for _, value := range values {
+		b.WriteString("  - ")
+		b.WriteString(value)
+		b.WriteString("\n")
+	}
+}
+
+func compactStrings(values []string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		trimmed := strings.TrimSpace(value)
+		if trimmed == "" {
+			continue
+		}
+		out = append(out, trimmed)
+	}
+	return out
+}
+
+func isEmptyBehaviorScenario(scenario spec.BehaviorScenario) bool {
+	return strings.TrimSpace(scenario.Name) == "" &&
+		strings.TrimSpace(scenario.Goal) == "" &&
+		len(compactStrings(scenario.Given)) == 0 &&
+		len(compactStrings(scenario.When)) == 0 &&
+		len(compactStrings(scenario.Then)) == 0 &&
+		len(compactStrings(scenario.AcceptanceCriteria)) == 0 &&
+		strings.TrimSpace(scenario.TestLevel) == "" &&
+		strings.TrimSpace(scenario.Priority) == ""
+}
+
+func behaviorArtifactFiles(root string, s *spec.Spec) map[string]string {
+	features := behaviorFeatures(s)
+	if len(features) == 0 {
+		return nil
+	}
+
+	files := map[string]string{
+		root + "/BEHAVIORS.md": renderBehaviorArtifactIndex(features),
+	}
+
+	for i, feature := range features {
+		fileName := fmt.Sprintf("%s/acceptance/%02d-%s.feature", root, i+1, slugifyBehaviorName(feature.Feature))
+		files[fileName] = renderFeatureFile(feature)
+	}
+
+	return files
+}
+
+func renderBehaviorArtifactIndex(features []spec.BehaviorFeature) string {
+	var b strings.Builder
+
+	b.WriteString("# Behavior Specs\n\n")
+	b.WriteString("This file is the shared acceptance contract for the planning bundle.\n\n")
+	b.WriteString("Artifacts:\n")
+	b.WriteString("- `acceptance/*.feature` contains lightweight executable-style behavior scaffolds.\n")
+	b.WriteString("- Keep scenarios focused on user-visible outcomes and acceptance boundaries.\n")
+	b.WriteString("- Expand runner-specific implementation later without changing the behavior contract.\n\n")
+
+	for i, feature := range features {
+		title := feature.Feature
+		if title == "" {
+			title = fmt.Sprintf("Behavior Area %d", i+1)
+		}
+		b.WriteString("## ")
+		b.WriteString(title)
+		b.WriteString("\n")
+		if feature.Summary != "" {
+			b.WriteString(feature.Summary)
+			b.WriteString("\n")
+		}
+		if len(feature.Actors) > 0 {
+			b.WriteString("- Actors: ")
+			b.WriteString(strings.Join(feature.Actors, ", "))
+			b.WriteString("\n")
+		}
+		b.WriteString("- Scaffold: `acceptance/")
+		fmt.Fprintf(&b, "%02d-%s.feature`\n", i+1, slugifyBehaviorName(feature.Feature))
+		if len(feature.Scenarios) > 0 {
+			b.WriteString("- Scenarios:\n")
+			for _, scenario := range feature.Scenarios {
+				b.WriteString("  - ")
+				b.WriteString(scenario.Name)
+				b.WriteString("\n")
+			}
+		}
+		b.WriteString("\n")
+	}
+
+	return strings.TrimSpace(b.String()) + "\n"
+}
+
+func renderFeatureFile(feature spec.BehaviorFeature) string {
+	var b strings.Builder
+
+	title := feature.Feature
+	if title == "" {
+		title = "Behavior Area"
+	}
+	b.WriteString("Feature: ")
+	b.WriteString(title)
+	b.WriteString("\n")
+	if feature.Summary != "" {
+		b.WriteString("  ")
+		b.WriteString(feature.Summary)
+		b.WriteString("\n")
+	}
+	if len(feature.Actors) > 0 {
+		b.WriteString("  # Actors: ")
+		b.WriteString(strings.Join(feature.Actors, ", "))
+		b.WriteString("\n")
+	}
+	b.WriteString("\n")
+
+	for _, scenario := range feature.Scenarios {
+		title := scenario.Name
+		if title == "" {
+			title = "Acceptance scenario"
+		}
+		b.WriteString("  Scenario: ")
+		b.WriteString(title)
+		b.WriteString("\n")
+		if scenario.Goal != "" {
+			b.WriteString("    # Goal: ")
+			b.WriteString(scenario.Goal)
+			b.WriteString("\n")
+		}
+		if scenario.TestLevel != "" || scenario.Priority != "" {
+			parts := make([]string, 0, 2)
+			if scenario.TestLevel != "" {
+				parts = append(parts, "level="+scenario.TestLevel)
+			}
+			if scenario.Priority != "" {
+				parts = append(parts, "priority="+scenario.Priority)
+			}
+			b.WriteString("    # ")
+			b.WriteString(strings.Join(parts, ", "))
+			b.WriteString("\n")
+		}
+		writeFeatureSteps(&b, "Given", scenario.Given)
+		writeFeatureSteps(&b, "When", scenario.When)
+		writeFeatureSteps(&b, "Then", scenario.Then)
+		if len(scenario.AcceptanceCriteria) > 0 {
+			for i, criterion := range scenario.AcceptanceCriteria {
+				keyword := "And"
+				if len(scenario.Then) == 0 && i == 0 {
+					keyword = "Then"
+				}
+				b.WriteString("    ")
+				b.WriteString(keyword)
+				b.WriteString(" ")
+				b.WriteString(criterion)
+				b.WriteString("\n")
+			}
+		}
+		b.WriteString("\n")
+	}
+
+	return strings.TrimSpace(b.String()) + "\n"
+}
+
+func writeFeatureSteps(b *strings.Builder, keyword string, values []string) {
+	for i, value := range values {
+		stepKeyword := keyword
+		if i > 0 {
+			stepKeyword = "And"
+		}
+		b.WriteString("    ")
+		b.WriteString(stepKeyword)
+		b.WriteString(" ")
+		b.WriteString(value)
+		b.WriteString("\n")
+	}
+}
+
+func slugifyBehaviorName(raw string) string {
+	raw = strings.ToLower(strings.TrimSpace(raw))
+	if raw == "" {
+		return "behavior-area"
+	}
+
+	var b strings.Builder
+	lastDash := false
+	for _, r := range raw {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+			lastDash = false
+		default:
+			if lastDash || b.Len() == 0 {
+				continue
+			}
+			b.WriteByte('-')
+			lastDash = true
+		}
+	}
+
+	out := strings.Trim(b.String(), "-")
+	if out == "" {
+		return "behavior-area"
+	}
+	return out
+}
+
+func mergeExportFiles(dst, src map[string]string) {
+	for path, content := range src {
+		dst[path] = content
+	}
 }

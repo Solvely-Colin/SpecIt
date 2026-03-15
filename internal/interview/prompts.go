@@ -178,6 +178,22 @@ SPEC SCHEMA (use ONLY these top-level keys and sub-keys):
     accessibility: list of strings
     custom: map of string to string
   phases: list of {name: string, description: string, tasks: list of strings, status: string}
+  behaviors:
+    features: list of {
+      feature: string,
+      summary: string,
+      actors: list of strings,
+      scenarios: list of {
+        name: string,
+        goal: string,
+        given: list of strings,
+        when: list of strings,
+        then: list of strings,
+        acceptance_criteria: list of strings,
+        test_level: string,
+        priority: string
+      }
+    }
   planning:
     active_profile: string
     profiles: list of {id: string, framework: string, label: string, summary: string, goals: list of strings, constraints: list of strings, deliverables: list of strings}
@@ -201,7 +217,7 @@ OUTPUT FORMAT (STRICT)
 
 RULES
 - YAML must be valid and parseable.
-- SPEC_PATCH top-level keys must be from: project, domain, architecture, stack, style, constraints, phases, planning, agents.
+- SPEC_PATCH top-level keys must be from: project, domain, architecture, stack, style, constraints, phases, behaviors, planning, agents.
 - NEVER use section names (vision, structure, synthesis) as top-level keys.
 - ALL scalar fields (name, description, context, structure, data_flow, etc.) MUST be plain strings, never nested maps.
 - Do not invent values.
@@ -248,7 +264,7 @@ var sectionCards = []SectionCard{
 	{
 		ID:             SectionSynthesis,
 		Title:          "Synthesis",
-		Goals:          []string{"Reflect back shared understanding", "Catch missing details", "Offer roadmap generation if desired", "Capture planning framework preferences when a roadmap is wanted"},
+		Goals:          []string{"Reflect back shared understanding", "Catch missing details", "Capture critical user-visible behaviors and acceptance boundaries", "Offer roadmap generation if desired", "Capture planning framework preferences when a roadmap is wanted"},
 		RequiredFields: nil,
 		MinTurns:       2,
 		StopWhen:       "User confirms synthesis or no remaining critical gaps.",

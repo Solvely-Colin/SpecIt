@@ -90,6 +90,7 @@ func detectOAuthProviders() []DetectedProvider {
 		p := DetectedProvider{
 			AuthType:  "oauth",
 			AccountID: cred.AccountID,
+			ProjectID: firstNonEmpty(cred.ProjectID, os.Getenv("GOOGLE_CLOUD_PROJECT"), os.Getenv("GCLOUD_PROJECT"), os.Getenv("GCP_PROJECT")),
 		}
 
 		switch id {
@@ -104,11 +105,12 @@ func detectOAuthProviders() []DetectedProvider {
 			p.Source = "OAuth token"
 			p.Models = []string{"gpt-4o"}
 			p.APIKey = cred.Access
+			p.BaseURL = cred.BaseURL
 
 		case auth.ProviderGeminiCLI:
 			p.Provider = ProviderGeminiCLI
 			p.Source = "OAuth token"
-			p.Models = []string{"gemini-2.0-flash"}
+			p.Models = []string{defaultGeminiModel}
 			p.APIKey = cred.Access
 
 		case auth.ProviderOpenAICodex:
@@ -126,6 +128,15 @@ func detectOAuthProviders() []DetectedProvider {
 	}
 
 	return providers
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 // refreshCredential attempts to refresh an expired OAuth credential.

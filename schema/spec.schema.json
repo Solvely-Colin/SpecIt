@@ -42,6 +42,10 @@
         "$ref": "#/$defs/phase"
       }
     },
+    "behaviors": {
+      "$ref": "#/$defs/behaviors",
+      "description": "Optional behavior specs and acceptance scenarios."
+    },
     "planning": {
       "$ref": "#/$defs/planning",
       "description": "Optional planning profiles for framework-specific delivery systems."
@@ -398,6 +402,107 @@
         "status": {
           "type": "string",
           "description": "Current phase status."
+        }
+      }
+    },
+    "behaviors": {
+      "type": "object",
+      "description": "Framework-agnostic behavior specs and acceptance scenarios.",
+      "additionalProperties": false,
+      "properties": {
+        "features": {
+          "type": "array",
+          "description": "Product behavior areas and their acceptance scenarios.",
+          "items": {
+            "$ref": "#/$defs/behaviorFeature"
+          }
+        }
+      }
+    },
+    "behaviorFeature": {
+      "type": "object",
+      "description": "A business-relevant product behavior area.",
+      "required": ["feature"],
+      "additionalProperties": false,
+      "properties": {
+        "feature": {
+          "type": "string",
+          "description": "Short feature or capability name."
+        },
+        "summary": {
+          "type": "string",
+          "description": "Plain-language summary of the intended behavior."
+        },
+        "actors": {
+          "type": "array",
+          "description": "Actors involved in this feature's scenarios.",
+          "items": {
+            "type": "string",
+            "description": "An actor or role."
+          }
+        },
+        "scenarios": {
+          "type": "array",
+          "description": "Acceptance scenarios for this feature.",
+          "items": {
+            "$ref": "#/$defs/behaviorScenario"
+          }
+        }
+      }
+    },
+    "behaviorScenario": {
+      "type": "object",
+      "description": "Acceptance-oriented behavior scenario.",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Scenario name."
+        },
+        "goal": {
+          "type": "string",
+          "description": "User or system outcome this scenario validates."
+        },
+        "given": {
+          "type": "array",
+          "description": "Scenario preconditions.",
+          "items": {
+            "type": "string",
+            "description": "A precondition."
+          }
+        },
+        "when": {
+          "type": "array",
+          "description": "Triggering actions or events.",
+          "items": {
+            "type": "string",
+            "description": "An action or event."
+          }
+        },
+        "then": {
+          "type": "array",
+          "description": "Expected outcomes.",
+          "items": {
+            "type": "string",
+            "description": "An expected outcome."
+          }
+        },
+        "acceptance_criteria": {
+          "type": "array",
+          "description": "Additional acceptance boundaries or constraints.",
+          "items": {
+            "type": "string",
+            "description": "An acceptance criterion."
+          }
+        },
+        "test_level": {
+          "type": "string",
+          "description": "Suggested validation level for the scenario."
+        },
+        "priority": {
+          "type": "string",
+          "description": "Relative priority of the scenario."
         }
       }
     },

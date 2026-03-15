@@ -74,6 +74,10 @@ If no provider is specified, you'll be shown a list to choose from.`,
 			return fmt.Errorf("open credential store: %w", err)
 		}
 
+		if result.BaseURL != "" {
+			result.Credential.BaseURL = result.BaseURL
+		}
+
 		if err := store.Save(result.ProviderID, result.Credential); err != nil {
 			return fmt.Errorf("save credentials: %w", err)
 		}

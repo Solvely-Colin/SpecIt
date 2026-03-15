@@ -65,8 +65,6 @@ type providerReadyMsg struct {
 	err      error
 }
 
-type doneAutoQuitMsg struct{}
-
 // transitionTo returns a tea.Cmd that emits a screenTransitionMsg.
 func transitionTo(s Screen) tea.Cmd {
 	return func() tea.Msg {
@@ -216,11 +214,6 @@ func (a *App) switchScreen(s Screen) tea.Cmd {
 }
 
 func buildClient(provider ai.DetectedProvider) ai.Client {
-	// Demo mode: keep the interview fully offline and deterministic.
-	if os.Getenv("SPECIT_OFFLINE_DEMO") == "1" {
-		return nil
-	}
-
 	// If the provider carries a resolved API key (from env var or OAuth), use it.
 	key := provider.APIKey
 
@@ -263,8 +256,9 @@ func buildClient(provider ai.DetectedProvider) ai.Client {
 		return nil
 
 	case ai.ProviderGeminiCLI:
-		// Gemini CLI tokens — for now we don't have a Gemini client
-		// so this is a placeholder that returns nil.
+		if key != "" {
+			return ai.NewGeminiClient(key, provider.ProjectID)
+		}
 		return nil
 
 	default:
@@ -308,12 +302,7 @@ func NewDoneModel(t Theme, w, h int) *DoneModel {
 
 // Init satisfies ScreenModel.
 func (m *DoneModel) Init() tea.Cmd {
-	if !isAutoInterviewDemo() {
-		return nil
-	}
-	return tea.Tick(1500*time.Millisecond, func(time.Time) tea.Msg {
-		return doneAutoQuitMsg{}
-	})
+	return nil
 }
 
 // Update satisfies ScreenModel.
@@ -322,8 +311,6 @@ func (m *DoneModel) Update(msg tea.Msg) (ScreenModel, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-	case doneAutoQuitMsg:
-		return m, tea.Quit
 	case tea.MouseMsg:
 		return m, m.handleMouse(msg)
 	case tea.KeyMsg:

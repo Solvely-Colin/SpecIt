@@ -79,6 +79,7 @@ type DetectedProvider struct {
 	APIKey    string // Resolved API key or OAuth access token
 	BaseURL   string // Custom base URL (e.g., for Copilot proxy)
 	AccountID string // Account ID (e.g., for OpenAI Codex)
+	ProjectID string // Project/billing project ID (e.g., for Gemini OAuth)
 }
 
 // Common errors.

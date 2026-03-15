@@ -6,6 +6,7 @@
 
 <p align="center">
   <a href="https://www.npmjs.com/package/specit-cli"><img src="https://img.shields.io/npm/v/specit-cli?style=flat-square&color=CB3837&logo=npm&label=npm" alt="npm" /></a>
+  <a href="https://github.com/Solvely-Colin/SpecIt/actions/workflows/ci.yml"><img src="https://github.com/Solvely-Colin/SpecIt/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://go.dev"><img src="https://img.shields.io/badge/go-1.22+-00ADD8?style=flat-square&logo=go" alt="Go" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT License" /></a>
   <a href="https://charm.sh"><img src="https://img.shields.io/badge/built%20with-Charm-FF69B4?style=flat-square" alt="Built with Charm" /></a>

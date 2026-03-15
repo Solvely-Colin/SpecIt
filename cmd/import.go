@@ -29,6 +29,9 @@ var importCmd = &cobra.Command{
 		if importFrom != "" && importFile != "" {
 			return fmt.Errorf("--from and --file are mutually exclusive")
 		}
+		if err := validateImportOutputPath(importOutput); err != nil {
+			return err
+		}
 
 		registry := importer.DefaultRegistry()
 		sources, err := resolveImportSources()
@@ -431,6 +434,13 @@ func findPhaseIndex(phases []spec.Phase, name string) int {
 func pathExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+func validateImportOutputPath(path string) error {
+	if !isSymlink(path) {
+		return nil
+	}
+	return fmt.Errorf("output path %q must not be a symlink", path)
 }
 
 func isDir(path string) bool {

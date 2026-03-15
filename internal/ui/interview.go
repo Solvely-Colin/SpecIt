@@ -8,6 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/bubbles/help"
+	"github.com/charmbracelet/bubbles/key"
+	"github.com/charmbracelet/bubbles/list"
 	"github.com/charmbracelet/bubbles/progress"
 	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textarea"
@@ -57,12 +60,8 @@ type aiStreamDoneMsg struct {
 type aiStreamClosedMsg struct{}
 
 type completeDelayMsg struct{}
-type demoAdvanceMsg struct{}
-type demoTypeMsg struct{}
-type demoSubmitMsg struct{}
 
 var metaCommentRe = regexp.MustCompile(`(?s)<!--META\s*(\{.*?\})\s*-->\s*$`)
-var demoSpaceRe = regexp.MustCompile(`\s+`)
 
 type extractionDoneMsg struct {
 	patch  *interview.SpecPatch
@@ -159,12 +158,15 @@ type InterviewModel struct {
 	showIntentHints bool
 	commandCenter   bool
 	commandCursor   int
+	commandList     list.Model
 	planningCenter  bool
 	planningCursor  int
+	planningList    list.Model
 	planningEditor  bool
 	planningEditIdx int
 	planningDraft   spec.PlanningProfile
 	planningInput   textarea.Model
+	help            help.Model
 	finishPending   bool
 	pendingJump     int
 	coveredFields   map[interview.SectionID]map[string]bool
@@ -176,12 +178,6 @@ type InterviewModel struct {
 	planningRect    mouseRect
 	planningRows    []mouseRect
 	inputBodyRows   int
-	demoAuto        bool
-	demoScript      map[interview.SectionID][]string
-	demoSectionStep map[interview.SectionID]int
-	demoUsedAnswers map[interview.SectionID]map[string]bool
-	demoTypingRunes []rune
-	demoTypingPos   int
 	// Cached layout dimensions (single source of truth, set by updateLayout)
 	leftPanelW  int
 	rightPanelW int
@@ -237,12 +233,6 @@ func NewInterviewModel(t Theme, w, h int, client ai.Client, detected *detect.Det
 	sp.Spinner = spinner.Dot
 	sp.Style = t.StreamingDot
 
-	demoAuto := isAutoInterviewDemo()
-	demoScript := map[interview.SectionID][]string(nil)
-	if demoAuto {
-		demoScript = defaultDemoInterviewScript()
-	}
-
 	m := &InterviewModel{
 		theme:               t,
 		width:               w,
@@ -258,15 +248,12 @@ func NewInterviewModel(t Theme, w, h int, client ai.Client, detected *detect.Det
 		progress:            prog,
 		spinner:             sp,
 		planningInput:       planningIn,
+		help:                newThemedHelp(t),
 		focus:               focusInput,
 		offlineStarterAsked: map[interview.SectionID]bool{},
 		pendingJump:         -1,
 		coveredFields:       map[interview.SectionID]map[string]bool{},
 		inputBodyRows:       3,
-		demoAuto:            demoAuto,
-		demoScript:          demoScript,
-		demoSectionStep:     map[interview.SectionID]int{},
-		demoUsedAnswers:     map[interview.SectionID]map[string]bool{},
 	}
 	m.cards = m.engine.SectionCards()
 	m.fallbackSections = m.engine.Sections()
@@ -283,6 +270,8 @@ func NewInterviewModel(t Theme, w, h int, client ai.Client, detected *detect.Det
 		m.chat = append(m.chat, chatEntry{question: false, text: "Detected stack: " + detected.Summary()})
 	}
 	m.updateLayout(w, h)
+	m.refreshCommandList()
+	m.refreshPlanningList()
 	m.refreshViewport()
 	m.refreshPreview()
 	return m
@@ -292,9 +281,6 @@ func (m *InterviewModel) Init() tea.Cmd {
 	cmds := []tea.Cmd{m.spinner.Tick}
 	if m.client != nil {
 		cmds = append(cmds, m.startQuestionStream())
-	}
-	if m.demoAuto {
-		cmds = append(cmds, m.demoAdvanceCmd(2*time.Second))
 	}
 	return tea.Batch(cmds...)
 }
@@ -463,70 +449,6 @@ func (m *InterviewModel) Update(msg tea.Msg) (ScreenModel, tea.Cmd) {
 		m.spinner, cmd = m.spinner.Update(msg)
 		cmds = append(cmds, cmd)
 
-	case demoAdvanceMsg:
-		if !m.demoAuto {
-			return m, nil
-		}
-		if m.mode == modeComplete {
-			return m, nil
-		}
-		if m.mode != modeWaiting || strings.TrimSpace(m.currentQuestion) == "" {
-			return m, m.demoAdvanceCmd(900 * time.Millisecond)
-		}
-		if m.demoTypingPos < len(m.demoTypingRunes) {
-			return m, m.demoTypeCmd(m.nextDemoTypeDelay())
-		}
-		if len(m.demoTypingRunes) > 0 && m.demoTypingPos >= len(m.demoTypingRunes) {
-			return m, m.demoSubmitCmd(550 * time.Millisecond)
-		}
-		if strings.TrimSpace(m.input.Value()) != "" {
-			return m, m.demoSubmitCmd(450 * time.Millisecond)
-		}
-
-		next := m.nextDemoAnswerForCurrentSection()
-		m.input.SetValue("")
-		m.demoTypingRunes = []rune(next)
-		m.demoTypingPos = 0
-		m.syncInputSizing(m.innerLeftW)
-		m.refreshViewport()
-		return m, m.demoTypeCmd(280*time.Millisecond + time.Duration(len(m.currentQuestion)%3)*35*time.Millisecond)
-
-	case demoTypeMsg:
-		if !m.demoAuto {
-			return m, nil
-		}
-		if m.mode != modeWaiting {
-			m.demoTypingRunes = nil
-			m.demoTypingPos = 0
-			return m, m.demoAdvanceCmd(900 * time.Millisecond)
-		}
-		if m.demoTypingPos >= len(m.demoTypingRunes) {
-			return m, m.demoSubmitCmd(420 * time.Millisecond)
-		}
-		ch := m.demoTypingRunes[m.demoTypingPos]
-		m.demoTypingPos++
-		m.input.InsertRune(ch)
-		m.syncInputSizing(m.innerLeftW)
-		m.refreshViewport()
-		return m, m.demoTypeCmd(m.nextDemoTypeDelay())
-
-	case demoSubmitMsg:
-		if !m.demoAuto {
-			return m, nil
-		}
-		if m.mode != modeWaiting {
-			return m, m.demoAdvanceCmd(900 * time.Millisecond)
-		}
-		answer := strings.TrimSpace(m.input.Value())
-		if answer == "" {
-			return m, m.demoAdvanceCmd(700 * time.Millisecond)
-		}
-		m.input.SetValue("")
-		m.demoTypingRunes = nil
-		m.demoTypingPos = 0
-		cmd := m.handleSubmit(answer)
-		return m, tea.Batch(cmd, m.demoAdvanceCmd(1300*time.Millisecond))
-
 	case tea.MouseMsg:
 		if m.planningCenter {
 			return m, m.handlePlanningCenterMouse(msg)
@@ -581,8 +503,7 @@ func (m *InterviewModel) Update(msg tea.Msg) (ScreenModel, tea.Cmd) {
 			m.cycleFocus(-1)
 			return m, nil
 		case "ctrl+k":
-			m.commandCenter = true
-			m.commandCursor = 0
+			m.openCommandCenter()
 			return m, nil
 		case "ctrl+l":
 			m.openPlanningCenter()
@@ -725,24 +646,9 @@ func (m *InterviewModel) View() string {
 	if statusRight == "" {
 		statusRight = "local"
 	}
-	helpPairs := [][2]string{
-		{"tab", "focus"},
-		{"ctrl+k", "actions"},
-		{"ctrl+l", "planning"},
-		{"ctrl+/", "shortcuts"},
-		{"ctrl+s", "save"},
-		{"ctrl+p", "preview"},
-		{"esc", "quit"},
-	}
-	if m.focus != focusInput {
-		helpPairs = append(helpPairs, [2]string{"↑↓", "scroll"})
-	} else {
-		helpPairs = append(helpPairs, [2]string{"enter", "submit"})
-		if w >= 118 {
-			helpPairs = append(helpPairs, [2]string{"shift+enter", "newline"})
-		}
-	}
-	statusBar := renderAppStatusBar(m.theme, w, helpPairs, statusRight)
+	m.help.Width = max(20, w/2)
+	m.help.ShowAll = false
+	statusBar := renderHelpStatusBar(m.theme, w, m.help, m.interviewHelpKeyMap(), statusRight)
 
 	return lipgloss.JoinVertical(lipgloss.Left,
 		headerBar,
@@ -751,6 +657,54 @@ func (m *InterviewModel) View() string {
 		bottomSep,
 		statusBar,
 	)
+}
+
+func (m *InterviewModel) interviewHelpKeyMap() staticHelpKeyMap {
+	short := []key.Binding{
+		key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "focus")),
+		key.NewBinding(key.WithKeys("ctrl+k"), key.WithHelp("ctrl+k", "actions")),
+		key.NewBinding(key.WithKeys("ctrl+l"), key.WithHelp("ctrl+l", "planning")),
+		key.NewBinding(key.WithKeys("ctrl+/"), key.WithHelp("ctrl+/", "shortcuts")),
+		key.NewBinding(key.WithKeys("ctrl+s"), key.WithHelp("ctrl+s", "save")),
+		key.NewBinding(key.WithKeys("ctrl+p"), key.WithHelp("ctrl+p", "preview")),
+		key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "quit")),
+	}
+	if m.focus == focusInput {
+		short = append(short, key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "submit")))
+		short = append(short, key.NewBinding(key.WithKeys("shift+enter"), key.WithHelp("shift+enter", "newline")))
+	} else {
+		short = append(short, key.NewBinding(key.WithKeys("↑/↓"), key.WithHelp("↑/↓", "scroll")))
+	}
+
+	full := [][]key.Binding{
+		{
+			key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "switch focus")),
+			key.NewBinding(key.WithKeys("shift+tab"), key.WithHelp("shift+tab", "reverse focus")),
+			key.NewBinding(key.WithKeys("pgup"), key.WithHelp("pgup", "page up")),
+			key.NewBinding(key.WithKeys("pgdown"), key.WithHelp("pgdown", "page down")),
+			key.NewBinding(key.WithKeys("mouse"), key.WithHelp("mouse", "focus or scroll pane")),
+		},
+		{
+			key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "submit answer")),
+			key.NewBinding(key.WithKeys("shift+enter"), key.WithHelp("shift+enter", "insert newline")),
+			key.NewBinding(key.WithKeys("/intent"), key.WithHelp("/intent", "toggle AI hints")),
+			key.NewBinding(key.WithKeys("/next"), key.WithHelp("/next", "advance section")),
+			key.NewBinding(key.WithKeys("/brief"), key.WithHelp("/brief", "brief depth")),
+			key.NewBinding(key.WithKeys("/deep"), key.WithHelp("/deep", "deep depth")),
+			key.NewBinding(key.WithKeys("/done"), key.WithHelp("/done", "finish interview")),
+		},
+		{
+			key.NewBinding(key.WithKeys("ctrl+k"), key.WithHelp("ctrl+k", "open actions")),
+			key.NewBinding(key.WithKeys("ctrl+l"), key.WithHelp("ctrl+l", "planning profiles")),
+			key.NewBinding(key.WithKeys("ctrl+s"), key.WithHelp("ctrl+s", "save snapshot")),
+			key.NewBinding(key.WithKeys("ctrl+p"), key.WithHelp("ctrl+p", "toggle preview")),
+			key.NewBinding(key.WithKeys("ctrl+o"), key.WithHelp("ctrl+o", "open preview")),
+			key.NewBinding(key.WithKeys("ctrl+/"), key.WithHelp("ctrl+/", "toggle help")),
+			key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "press twice to quit")),
+		},
+	}
+
+	return staticHelpKeyMap{short: short, full: full}
 }
 
 func (m *InterviewModel) handleSubmit(answer string) tea.Cmd {
@@ -944,20 +898,20 @@ func (m *InterviewModel) toggleIntentHints(announce bool) {
 	m.refreshViewport()
 }
 
+func (m *InterviewModel) openCommandCenter() {
+	m.commandCenter = true
+	m.commandCursor = 0
+	m.refreshCommandList()
+}
+
 func (m *InterviewModel) handleCommandCenterKey(msg tea.KeyMsg) tea.Cmd {
-	actions := interviewCommandActions
 	key := msg.String()
 	switch key {
 	case "esc", "ctrl+k", "q":
 		m.commandCenter = false
 		return nil
-	case "up", "k":
-		m.moveCommandCursor(-1, len(actions))
-		return nil
-	case "down", "j":
-		m.moveCommandCursor(1, len(actions))
-		return nil
 	case "enter", "ctrl+j", "ctrl+m":
+		m.commandCursor = m.commandList.Index()
 		m.commandCenter = false
 		return m.runCommandAction(m.commandCursor)
 	}
@@ -966,48 +920,24 @@ func (m *InterviewModel) handleCommandCenterKey(msg tea.KeyMsg) tea.Cmd {
 		r := msg.Runes[0]
 		if r >= '1' && r <= '9' {
 			idx := int(r - '1')
-			if idx >= 0 && idx < len(actions) {
+			if idx >= 0 && idx < len(interviewCommandActions) {
 				m.commandCenter = false
 				return m.runCommandAction(idx)
 			}
 		}
 	}
-	return nil
+
+	var cmd tea.Cmd
+	m.commandList, cmd = m.commandList.Update(msg)
+	m.commandCursor = m.commandList.Index()
+	return cmd
 }
 
 func (m *InterviewModel) handleCommandCenterMouse(msg tea.MouseMsg) tea.Cmd {
-	if msg.Action != tea.MouseActionPress {
-		return nil
-	}
-	switch msg.Button {
-	case tea.MouseButtonWheelUp:
-		m.moveCommandCursor(-1, len(interviewCommandActions))
-		return nil
-	case tea.MouseButtonWheelDown:
-		m.moveCommandCursor(1, len(interviewCommandActions))
-		return nil
-	case tea.MouseButtonLeft:
-		for i, rect := range m.commandRows {
-			if rect.contains(msg.X, msg.Y) {
-				m.commandCursor = i
-				m.commandCenter = false
-				return m.runCommandAction(i)
-			}
-		}
-		// Clicking outside closes the command center.
-		if !m.commandRect.contains(msg.X, msg.Y) {
-			m.commandCenter = false
-		}
+	if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && !m.commandRect.contains(msg.X, msg.Y) {
+		m.commandCenter = false
 	}
 	return nil
-}
-
-func (m *InterviewModel) moveCommandCursor(delta, total int) {
-	if total <= 0 {
-		m.commandCursor = 0
-		return
-	}
-	m.commandCursor = (m.commandCursor + delta + total) % total
 }
 
 func (m *InterviewModel) runCommandAction(idx int) tea.Cmd {
@@ -1048,6 +978,7 @@ func (m *InterviewModel) openPlanningCenter() {
 	m.planningDraft = spec.PlanningProfile{}
 	m.planningInput.SetValue("")
 	m.planningInput.Blur()
+	m.refreshPlanningList()
 }
 
 func (m *InterviewModel) handlePlanningCenterKey(msg tea.KeyMsg) tea.Cmd {
@@ -1074,13 +1005,8 @@ func (m *InterviewModel) handlePlanningCenterKey(msg tea.KeyMsg) tea.Cmd {
 	case "esc", "ctrl+l", "q":
 		m.planningCenter = false
 		return nil
-	case "up", "k":
-		m.movePlanningCursor(-1, len(items))
-		return nil
-	case "down", "j":
-		m.movePlanningCursor(1, len(items))
-		return nil
 	case "enter", "ctrl+j", "ctrl+m":
+		m.planningCursor = m.planningList.Index()
 		m.planningCenter = false
 		return m.runPlanningAction(m.planningCursor)
 	case "e":
@@ -1098,31 +1024,16 @@ func (m *InterviewModel) handlePlanningCenterKey(msg tea.KeyMsg) tea.Cmd {
 			}
 		}
 	}
-	return nil
+
+	var cmd tea.Cmd
+	m.planningList, cmd = m.planningList.Update(msg)
+	m.planningCursor = m.planningList.Index()
+	return cmd
 }
 
 func (m *InterviewModel) handlePlanningCenterMouse(msg tea.MouseMsg) tea.Cmd {
-	if msg.Action != tea.MouseActionPress {
-		return nil
-	}
-	switch msg.Button {
-	case tea.MouseButtonWheelUp:
-		m.movePlanningCursor(-1, len(m.planningMenuItems()))
-		return nil
-	case tea.MouseButtonWheelDown:
-		m.movePlanningCursor(1, len(m.planningMenuItems()))
-		return nil
-	case tea.MouseButtonLeft:
-		for i, rect := range m.planningRows {
-			if rect.contains(msg.X, msg.Y) {
-				m.planningCursor = i
-				m.planningCenter = false
-				return m.runPlanningAction(i)
-			}
-		}
-		if !m.planningRect.contains(msg.X, msg.Y) {
-			m.planningCenter = false
-		}
+	if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && !m.planningRect.contains(msg.X, msg.Y) {
+		m.planningCenter = false
 	}
 	return nil
 }
@@ -1137,14 +1048,6 @@ func (m *InterviewModel) shouldUpdatePlanningInput(msg tea.KeyMsg) bool {
 	default:
 		return true
 	}
-}
-
-func (m *InterviewModel) movePlanningCursor(delta, total int) {
-	if total <= 0 {
-		m.planningCursor = 0
-		return
-	}
-	m.planningCursor = (m.planningCursor + delta + total) % total
 }
 
 func (m *InterviewModel) runPlanningAction(idx int) tea.Cmd {
@@ -1162,6 +1065,46 @@ func (m *InterviewModel) runPlanningAction(idx int) tea.Cmd {
 	m.refreshPreview()
 	m.refreshViewport()
 	return nil
+}
+
+func (m *InterviewModel) refreshCommandList() {
+	items := make([]list.Item, 0, len(interviewCommandActions))
+	for i, action := range interviewCommandActions {
+		items = append(items, bubbleListItem{
+			title:  fmt.Sprintf("%d. %s", i+1, action.title),
+			desc:   action.shortcut + " · " + action.description,
+			filter: action.title + " " + action.shortcut + " " + action.description,
+			value:  i,
+		})
+	}
+
+	m.commandList = newThemedList(m.theme, "Power Actions", max(24, m.width-12), max(8, m.height-12), items)
+	m.commandList.SetShowStatusBar(false)
+	m.commandList.SetShowPagination(false)
+	m.commandList.SetShowHelp(true)
+	m.commandList.Select(clamp(0, m.commandCursor, max(0, len(items)-1)))
+}
+
+func (m *InterviewModel) refreshPlanningList() {
+	items := m.planningMenuItems()
+	listItems := make([]list.Item, 0, len(items))
+	for i, item := range items {
+		listItems = append(listItems, bubbleListItem{
+			title:  fmt.Sprintf("%d. %s", i+1, item.title),
+			desc:   item.description,
+			filter: item.title + " " + item.description,
+			value:  item,
+		})
+		if i == m.planningCursor {
+			m.planningCursor = i
+		}
+	}
+
+	m.planningList = newThemedList(m.theme, "Profiles", max(24, m.width/3), max(8, m.height-18), listItems)
+	m.planningList.SetShowStatusBar(false)
+	m.planningList.SetShowPagination(false)
+	m.planningList.SetShowHelp(false)
+	m.planningList.Select(clamp(0, m.planningCursor, max(0, len(listItems)-1)))
 }
 
 func (m *InterviewModel) currentCard() *interview.SectionCard {
@@ -1846,30 +1789,9 @@ func (m *InterviewModel) saveSnapshot() tea.Cmd {
 func (m *InterviewModel) renderCommandCenterOverlay() string {
 	headerBar := renderAppHeaderBar(m.theme, m.width, "Command Center")
 	topSep := m.theme.Separator.Render(strings.Repeat("─", m.width))
-
-	rows := make([]string, 0, len(interviewCommandActions))
-	for i, action := range interviewCommandActions {
-		label := fmt.Sprintf("%d. %s", i+1, action.title)
-		shortcut := m.theme.Dim.Render(" [" + action.shortcut + "]")
-		desc := m.theme.Dim.Render(" — " + action.description)
-		row := m.theme.Body.Render(label) + shortcut + desc
-		if i == m.commandCursor {
-			row = lipgloss.NewStyle().
-				Foreground(m.theme.Colors.Primary).
-				Background(m.theme.Colors.Surface).
-				Bold(true).
-				Render(label) + shortcut + desc
-		}
-		rows = append(rows, row)
-	}
-
-	body := lipgloss.JoinVertical(lipgloss.Left,
-		m.theme.Heading.Render("Choose an action"),
-		m.theme.Dim.Render(fmt.Sprintf("Use 1-%d, arrows+enter, or mouse click.", len(interviewCommandActions))),
-		"",
-		strings.Join(rows, "\n"),
-	)
 	panelWidth := clamp(66, int(0.76*float64(m.width)), min(112, m.width-2))
+	m.commandList.SetSize(max(28, panelWidth-m.theme.Panel.GetHorizontalFrameSize()), max(10, m.height-10))
+	body := m.commandList.View()
 	panelTop := renderTitledPanelTop("◇ Power Actions", m.theme.Colors.Primary, m.theme.Colors.Primary, panelWidth)
 	panelBody := m.theme.Panel.Copy().
 		BorderTop(false).
@@ -1877,31 +1799,15 @@ func (m *InterviewModel) renderCommandCenterOverlay() string {
 		Width(panelWidth - m.theme.Panel.GetHorizontalFrameSize()).
 		Render(body)
 	panel := lipgloss.JoinVertical(lipgloss.Left, panelTop, panelBody)
-	m.updateCommandCenterHitZones(panelWidth, panel, len(interviewCommandActions))
-
-	rangeLabel := fmt.Sprintf("1-%d", len(interviewCommandActions))
-	statusBar := renderAppStatusBar(m.theme, m.width, [][2]string{
-		{rangeLabel, "run"},
-		{"↑↓", "move"},
-		{"enter", "execute"},
-		{"esc", "close"},
-	}, m.providerLabel)
+	m.commandRect = mouseRect{
+		x: max(0, (m.width-panelWidth)/2),
+		y: 2 + max(0, (m.height-2-lipgloss.Height(panel))/2),
+		w: panelWidth,
+		h: lipgloss.Height(panel),
+	}
 
 	centered := lipgloss.Place(m.width, m.height-2, lipgloss.Center, lipgloss.Center, panel)
-	return lipgloss.JoinVertical(lipgloss.Left, headerBar, topSep, centered, statusBar)
-}
-
-func (m *InterviewModel) updateCommandCenterHitZones(panelWidth int, panel string, rowCount int) {
-	panelH := lipgloss.Height(panel)
-	panelX := max(0, (m.width-panelWidth)/2)
-	panelY := 2 + max(0, (m.height-2-panelH)/2)
-	m.commandRect = mouseRect{x: panelX, y: panelY, w: panelWidth, h: panelH}
-
-	rowStartY := panelY + 5 // panel top + body padding + title/subtitle + blank line
-	m.commandRows = make([]mouseRect, 0, rowCount)
-	for i := 0; i < rowCount; i++ {
-		m.commandRows = append(m.commandRows, mouseRect{x: panelX + 1, y: rowStartY + i, w: panelWidth - 2, h: 1})
-	}
+	return lipgloss.JoinVertical(lipgloss.Left, headerBar, topSep, centered)
 }
 
 func (m *InterviewModel) renderPlanningOverlay() string {
@@ -1910,28 +1816,15 @@ func (m *InterviewModel) renderPlanningOverlay() string {
 
 	items := m.planningMenuItems()
 	selected := m.selectedPlanningMenuItem(items)
-	rows := make([]string, 0, len(items))
-	for i, item := range items {
-		label := fmt.Sprintf("%d. %s", i+1, item.title)
-		desc := m.theme.Dim.Render(" — " + item.description)
-		row := m.theme.Body.Render(label) + desc
-		if i == m.planningCursor {
-			row = lipgloss.NewStyle().
-				Foreground(m.theme.Colors.Primary).
-				Background(m.theme.Colors.Surface).
-				Bold(true).
-				Render(label) + desc
-		}
-		rows = append(rows, row)
-	}
 
 	listWidth := max(28, int(float64(m.width)*0.28))
 	detailWidth := max(34, min(72, m.width-listWidth-12))
+	m.planningList.SetSize(listWidth, max(8, m.height-20))
 	left := lipgloss.JoinVertical(lipgloss.Left,
 		m.theme.Heading.Render("Profiles"),
 		m.theme.Dim.Render("Switch active profiles or create a new framework variant."),
 		"",
-		lipgloss.NewStyle().Width(listWidth).Render(strings.Join(rows, "\n")),
+		lipgloss.NewStyle().Width(listWidth).Render(m.planningList.View()),
 	)
 	right := m.renderPlanningDetailPane(selected, detailWidth)
 	body := lipgloss.JoinHorizontal(lipgloss.Top, left, lipgloss.NewStyle().Width(3).Render(" "), right)
@@ -1943,32 +1836,15 @@ func (m *InterviewModel) renderPlanningOverlay() string {
 		Width(panelWidth - m.theme.Panel.GetHorizontalFrameSize()).
 		Render(body)
 	panel := lipgloss.JoinVertical(lipgloss.Left, panelTop, panelBody)
-	m.updatePlanningHitZones(panelWidth, panel, len(items))
-
-	rangeLabel := fmt.Sprintf("1-%d", len(items))
-	help := [][2]string{{rangeLabel, "select"}, {"↑↓", "move"}}
-	if m.planningEditor {
-		help = append(help, [2]string{"tab", "field"}, [2]string{"ctrl+s", "save"}, [2]string{"esc", "cancel"})
-	} else {
-		help = append(help, [2]string{"enter", "apply"}, [2]string{"e", "edit"}, [2]string{"esc", "close"})
+	m.planningRect = mouseRect{
+		x: max(0, (m.width-panelWidth)/2),
+		y: 2 + max(0, (m.height-2-lipgloss.Height(panel))/2),
+		w: panelWidth,
+		h: lipgloss.Height(panel),
 	}
-	statusBar := renderAppStatusBar(m.theme, m.width, help, m.providerLabel)
 
 	centered := lipgloss.Place(m.width, m.height-2, lipgloss.Center, lipgloss.Center, panel)
-	return lipgloss.JoinVertical(lipgloss.Left, headerBar, topSep, centered, statusBar)
-}
-
-func (m *InterviewModel) updatePlanningHitZones(panelWidth int, panel string, rowCount int) {
-	panelH := lipgloss.Height(panel)
-	panelX := max(0, (m.width-panelWidth)/2)
-	panelY := 2 + max(0, (m.height-2-panelH)/2)
-	m.planningRect = mouseRect{x: panelX, y: panelY, w: panelWidth, h: panelH}
-
-	rowStartY := panelY + 5
-	m.planningRows = make([]mouseRect, 0, rowCount)
-	for i := 0; i < rowCount; i++ {
-		m.planningRows = append(m.planningRows, mouseRect{x: panelX + 1, y: rowStartY + i, w: panelWidth - 2, h: 1})
-	}
+	return lipgloss.JoinVertical(lipgloss.Left, headerBar, topSep, centered)
 }
 
 func (m *InterviewModel) selectedPlanningMenuItem(items []planningMenuItem) *planningMenuItem {
@@ -2082,37 +1958,18 @@ func (m *InterviewModel) renderPlanningInputBox(width int) string {
 func (m *InterviewModel) renderHelpOverlay() string {
 	headerBar := renderAppHeaderBar(m.theme, m.width, "Shortcuts")
 	topSep := m.theme.Separator.Render(strings.Repeat("─", m.width))
-
-	rows := []string{
-		m.theme.Heading.Render("Navigation"),
-		m.theme.Body.Render("  tab / shift+tab  switch focus (input/history/preview)"),
-		m.theme.Body.Render("  ↑ ↓ / j k        scroll focused pane"),
-		m.theme.Body.Render("  pgup / pgdown    fast scroll focused pane"),
-		m.theme.Body.Render("  mouse click      focus pane / jump section"),
-		m.theme.Body.Render("  mouse wheel      scroll hovered pane"),
-		"",
-		m.theme.Heading.Render("Interview"),
-		m.theme.Body.Render("  enter            submit answer (input focus)"),
-		m.theme.Body.Render("  shift+enter      insert newline"),
-		m.theme.Body.Render("  ctrl+enter       submit answer"),
-		m.theme.Body.Render("  /intent          toggle advanced AI intent hints"),
-		m.theme.Body.Render("  /planning        open planning profile picker"),
-		m.theme.Body.Render("  /next, /skip     advance section"),
-		m.theme.Body.Render("  /brief, /deep    set interview depth"),
-		m.theme.Body.Render("  /done            finish and write .spec"),
-		"",
-		m.theme.Heading.Render("Power"),
-		m.theme.Body.Render("  ctrl+k           open command center"),
-		m.theme.Body.Render("  ctrl+l           open planning profile picker"),
-		m.theme.Body.Render("  ctrl+s           save snapshot to .spec"),
-		m.theme.Body.Render("  ctrl+p           toggle preview mode (styled/raw)"),
-		m.theme.Body.Render("  ctrl+o           open full preview screen"),
-		m.theme.Body.Render("  ctrl+/ or f1     open/close shortcuts"),
-		m.theme.Body.Render("  esc              press twice quickly to quit"),
-		m.theme.Body.Render("  ?                close this help"),
-	}
-	body := lipgloss.JoinVertical(lipgloss.Left, rows...)
 	panelWidth := clamp(64, int(0.78*float64(m.width)), min(110, m.width-2))
+	bodyWidth := panelWidth - m.theme.Panel.GetHorizontalFrameSize()
+	m.help.Width = max(32, bodyWidth-2)
+	m.help.ShowAll = true
+	body := lipgloss.JoinVertical(
+		lipgloss.Left,
+		m.theme.Heading.Render("Keyboard and mouse"),
+		"",
+		m.help.View(m.interviewHelpKeyMap()),
+		"",
+		m.theme.Dim.Render("Press esc, ctrl+/, ?, or f1 to close."),
+	)
 	panelTop := renderTitledPanelTop("◇ Command Center", m.theme.Colors.Primary, m.theme.Colors.Primary, panelWidth)
 	panelBody := m.theme.Panel.Copy().
 		BorderTop(false).
@@ -2121,13 +1978,8 @@ func (m *InterviewModel) renderHelpOverlay() string {
 		Render(body)
 	panel := lipgloss.JoinVertical(lipgloss.Left, panelTop, panelBody)
 
-	statusBar := renderAppStatusBar(m.theme, m.width, [][2]string{
-		{"ctrl+/", "close"},
-		{"ctrl+k", "actions"},
-		{"ctrl+l", "planning"},
-		{"tab", "cycle focus"},
-		{"ctrl+s", "save snapshot"},
-	}, m.providerLabel)
+	m.help.ShowAll = false
+	statusBar := renderHelpStatusBar(m.theme, m.width, m.help, m.interviewHelpKeyMap(), m.providerLabel)
 	centered := lipgloss.Place(m.width, m.height-2, lipgloss.Center, lipgloss.Center, panel)
 	return lipgloss.JoinVertical(lipgloss.Left, headerBar, topSep, centered, statusBar)
 }
@@ -2300,6 +2152,7 @@ func (m *InterviewModel) savePlanningEdit() {
 	replaceOrAppendPlanningProfile(&current.Planning.Profiles, m.planningDraft)
 	current.Planning.ActiveProfile = m.planningDraft.ID
 	m.chat = append(m.chat, chatEntry{question: false, text: "✓ Planning profile updated: " + m.planningDraft.ID})
+	m.refreshPlanningList()
 	m.refreshPreview()
 	m.refreshViewport()
 	m.cancelPlanningEdit()
@@ -2849,374 +2702,6 @@ func splitLines(raw string) []string {
 		return nil
 	}
 	return out
-}
-
-func (m *InterviewModel) demoAdvanceCmd(delay time.Duration) tea.Cmd {
-	if !m.demoAuto {
-		return nil
-	}
-	return tea.Tick(delay, func(time.Time) tea.Msg {
-		return demoAdvanceMsg{}
-	})
-}
-
-func (m *InterviewModel) demoSubmitCmd(delay time.Duration) tea.Cmd {
-	if !m.demoAuto {
-		return nil
-	}
-	return tea.Tick(delay, func(time.Time) tea.Msg {
-		return demoSubmitMsg{}
-	})
-}
-
-func (m *InterviewModel) demoTypeCmd(delay time.Duration) tea.Cmd {
-	if !m.demoAuto {
-		return nil
-	}
-	if delay < 10*time.Millisecond {
-		delay = 10 * time.Millisecond
-	}
-	return tea.Tick(delay, func(time.Time) tea.Msg {
-		return demoTypeMsg{}
-	})
-}
-
-func (m *InterviewModel) nextDemoTypeDelay() time.Duration {
-	if m.demoTypingPos <= 0 || m.demoTypingPos > len(m.demoTypingRunes) {
-		return 24 * time.Millisecond
-	}
-	r := m.demoTypingRunes[m.demoTypingPos-1]
-	switch r {
-	case ' ':
-		return 42 * time.Millisecond
-	case ',', ';':
-		return 88 * time.Millisecond
-	case '.', '?', '!', ':':
-		return 120 * time.Millisecond
-	case '/':
-		return 60 * time.Millisecond
-	default:
-		// Mild cadence variance without RNG so recordings are reproducible.
-		switch m.demoTypingPos % 5 {
-		case 0:
-			return 20 * time.Millisecond
-		case 1:
-			return 28 * time.Millisecond
-		case 2:
-			return 24 * time.Millisecond
-		case 3:
-			return 26 * time.Millisecond
-		default:
-			return 22 * time.Millisecond
-		}
-	}
-}
-
-func defaultDemoInterviewScript() map[interview.SectionID][]string {
-	return map[interview.SectionID][]string{
-		interview.SectionVision: {
-			"We're building CozyList for friend groups and roommates, and it solves noisy chat planning by keeping decisions and responsibilities in one clear place.",
-			"The project is called CozyList.",
-			"We're building CozyList, a shared planning app for friends to make weekend plans without group-chat chaos.",
-			"Main users are friend groups, roommates, couples, and local communities organizing real-life hangouts.",
-			"The core problem is planning in chat is noisy; decisions get buried and nobody remembers who is bringing what.",
-			"For v1, success means groups can decide time, place, and responsibilities in one clean flow.",
-			"Non-goals for v1 are native mobile apps, ads, and heavy admin dashboards.",
-		},
-		interview.SectionStructure: {
-			"Primary language is TypeScript so frontend and backend conventions stay consistent.",
-			"Core framework is Next.js with App Router so shipping feels fast and simple.",
-			"Primary data store is Postgres; Redis handles reminders and short-lived queue state.",
-			"Architecture is a modular monolith with clear modules for events, invites, summaries, and reminder jobs.",
-			"Flow is create plan -> invite friends -> vote and confirm -> send reminder with final details.",
-			"We'll deploy web on Vercel and use managed Postgres/Redis so setup stays simple.",
-		},
-		interview.SectionConstraints: {
-			"Constraints: keep the UX lightweight, avoid dark patterns, and keep each feature understandable in under a minute.",
-			"Performance goal is primary screens loading under two seconds with interactions that feel instant.",
-			"Privacy baseline is private groups by default, minimal personal data collection, and no selling user data.",
-			"Security baseline is private-by-default groups, role checks on invites, and safe session handling.",
-			"Accessibility baseline is keyboard-friendly flows, strong contrast, and clear language for all skill levels.",
-		},
-		interview.SectionSynthesis: {
-			"That summary matches what we want: lightweight planning, clear decisions, and friendly collaboration.",
-			"Looks good to finalize and generate the single spec plus exports.",
-		},
-	}
-}
-
-type demoAnswerIntent struct {
-	answer       string
-	keywords     []string
-	targetFields []string
-}
-
-func demoIntentAnswers(section interview.SectionID) []demoAnswerIntent {
-	switch section {
-	case interview.SectionVision:
-		return []demoAnswerIntent{
-			{
-				answer:   "We're building CozyList for friend groups and roommates, and it solves noisy chat planning by keeping decisions and responsibilities in one clear place.",
-				keywords: []string{"what are you building who is it for and what problem does it solve", "what are you building", "who is it for", "what problem does it solve"},
-			},
-			{
-				answer:       "The project is called CozyList.",
-				keywords:     []string{"project name", "name", "called", "call this"},
-				targetFields: []string{"project.name"},
-			},
-			{
-				answer:       "We're building CozyList, a shared planning app for friends to make weekend plans without group-chat chaos.",
-				keywords:     []string{"what are you building", "what does this project do", "one sentence", "product", "app"},
-				targetFields: []string{"project.description"},
-			},
-			{
-				answer:   "Main users are friend groups, roommates, couples, and local communities organizing real-life hangouts.",
-				keywords: []string{"who is it for", "users", "audience", "customer", "for whom"},
-			},
-			{
-				answer:   "The core problem is planning in chat is noisy; decisions get buried and nobody remembers who is bringing what.",
-				keywords: []string{"problem", "pain", "solve", "why now", "friction"},
-			},
-			{
-				answer:   "For v1, success means groups can decide time, place, and responsibilities in one clean flow.",
-				keywords: []string{"success", "v1", "outcome", "done when", "definition of done"},
-			},
-			{
-				answer:   "Non-goals for v1 are native mobile apps, ads, and heavy admin dashboards.",
-				keywords: []string{"non-goal", "avoid", "not building", "won't", "scope out"},
-			},
-		}
-	case interview.SectionStructure:
-		return []demoAnswerIntent{
-			{
-				answer:       "Primary language is TypeScript so frontend and backend conventions stay consistent.",
-				keywords:     []string{"language", "programming language", "typescript", "javascript", "stack", "tech stack"},
-				targetFields: []string{"stack.languages"},
-			},
-			{
-				answer:   "Core framework is Next.js with App Router so shipping feels fast and simple.",
-				keywords: []string{"framework", "library", "next.js", "nextjs", "react"},
-			},
-			{
-				answer:   "Primary data store is Postgres; Redis handles reminders and short-lived queue state.",
-				keywords: []string{"database", "data store", "persistence", "postgres", "redis", "cache"},
-			},
-			{
-				answer:   "Architecture is a modular monolith with clear modules for events, invites, summaries, and reminder jobs.",
-				keywords: []string{"architecture", "pattern", "modular", "monolith", "service boundaries"},
-			},
-			{
-				answer:   "Flow is create plan -> invite friends -> vote and confirm -> send reminder with final details.",
-				keywords: []string{"flow", "user flow", "data flow", "journey", "sequence"},
-			},
-			{
-				answer:   "We'll deploy web on Vercel and use managed Postgres/Redis so setup stays simple.",
-				keywords: []string{"deploy", "hosting", "infrastructure", "production", "where will this run"},
-			},
-		}
-	case interview.SectionConstraints:
-		return []demoAnswerIntent{
-			{
-				answer:   "Constraints: keep the UX lightweight, avoid dark patterns, and keep each feature understandable in under a minute.",
-				keywords: []string{"constraint", "must", "always", "never", "rule"},
-			},
-			{
-				answer:   "Performance goal is primary screens loading under two seconds with interactions that feel instant.",
-				keywords: []string{"performance", "latency", "speed", "fast", "load time"},
-			},
-			{
-				answer:   "Privacy baseline is private groups by default, minimal personal data collection, and no selling user data.",
-				keywords: []string{"privacy", "data handling", "personal data", "tracking"},
-			},
-			{
-				answer:   "Security baseline is private-by-default groups, role checks on invites, and safe session handling.",
-				keywords: []string{"security", "auth", "authorization", "permissions", "session"},
-			},
-			{
-				answer:   "Accessibility baseline is keyboard-friendly flows, strong contrast, and clear language for all skill levels.",
-				keywords: []string{"accessibility", "a11y", "keyboard", "contrast", "screen reader"},
-			},
-		}
-	case interview.SectionSynthesis:
-		return []demoAnswerIntent{
-			{
-				answer:   "That summary matches what we want: lightweight planning, clear decisions, and friendly collaboration.",
-				keywords: []string{"miss", "misunderstand", "summary", "reflect", "anything to fix"},
-			},
-			{
-				answer:   "Yes, include a short phased roadmap after the final spec so teams can execute quickly.",
-				keywords: []string{"roadmap", "phases", "plan", "milestones"},
-			},
-			{
-				answer:   "Looks good to finalize and generate the single spec plus exports.",
-				keywords: []string{"finalize", "done", "finish", "ready"},
-			},
-		}
-	default:
-		return nil
-	}
-}
-
-func normalizeDemoText(s string) string {
-	s = strings.ToLower(strings.TrimSpace(s))
-	if s == "" {
-		return ""
-	}
-	replacer := strings.NewReplacer(
-		".", " ",
-		",", " ",
-		";", " ",
-		":", " ",
-		"?", " ",
-		"!", " ",
-		"(", " ",
-		")", " ",
-		"[", " ",
-		"]", " ",
-		"{", " ",
-		"}", " ",
-		"/", " ",
-		"\\", " ",
-		"-", " ",
-		"_", " ",
-		">", " ",
-	)
-	s = replacer.Replace(s)
-	s = demoSpaceRe.ReplaceAllString(s, " ")
-	return strings.TrimSpace(s)
-}
-
-func (m *InterviewModel) demoSectionUsedMap(section interview.SectionID) map[string]bool {
-	if m.demoUsedAnswers == nil {
-		m.demoUsedAnswers = map[interview.SectionID]map[string]bool{}
-	}
-	used := m.demoUsedAnswers[section]
-	if used == nil {
-		used = map[string]bool{}
-		m.demoUsedAnswers[section] = used
-	}
-	return used
-}
-
-func (m *InterviewModel) isDemoAnswerUsed(section interview.SectionID, answer string) bool {
-	answer = strings.TrimSpace(answer)
-	if answer == "" {
-		return false
-	}
-	return m.demoSectionUsedMap(section)[answer]
-}
-
-func (m *InterviewModel) markDemoAnswerUsed(section interview.SectionID, answer string) {
-	answer = strings.TrimSpace(answer)
-	if answer == "" {
-		return
-	}
-	m.demoSectionUsedMap(section)[answer] = true
-}
-
-func (m *InterviewModel) advanceDemoSectionStepForAnswer(section interview.SectionID, answer string) {
-	answers := m.demoScript[section]
-	if len(answers) == 0 {
-		return
-	}
-	if m.demoSectionStep == nil {
-		m.demoSectionStep = map[interview.SectionID]int{}
-	}
-	step := m.demoSectionStep[section]
-	target := strings.TrimSpace(answer)
-	for i, candidate := range answers {
-		if strings.TrimSpace(candidate) != target {
-			continue
-		}
-		if i >= step {
-			m.demoSectionStep[section] = i + 1
-		}
-		return
-	}
-}
-
-func demoIntentScore(intent demoAnswerIntent, questionNorm string, targetField string) int {
-	score := 0
-	for _, field := range intent.targetFields {
-		if strings.TrimSpace(field) != "" && field == targetField {
-			score += 100
-			break
-		}
-	}
-	if questionNorm == "" {
-		return score
-	}
-	for _, keyword := range intent.keywords {
-		keywordNorm := normalizeDemoText(keyword)
-		if keywordNorm == "" {
-			continue
-		}
-		if strings.Contains(questionNorm, keywordNorm) {
-			score += 8
-		}
-	}
-	return score
-}
-
-func (m *InterviewModel) nextDemoAnswerForCurrentSection() string {
-	card := m.currentCard()
-	if card == nil {
-		return "/done"
-	}
-	if m.demoSectionStep == nil {
-		m.demoSectionStep = map[interview.SectionID]int{}
-	}
-	questionNorm := normalizeDemoText(m.currentQuestion)
-	targetField := ""
-	if m.currentMeta != nil {
-		targetField = strings.TrimSpace(m.currentMeta.TargetField)
-	}
-
-	intents := demoIntentAnswers(card.ID)
-	bestAnswer := ""
-	bestScore := 0
-	for _, intent := range intents {
-		answer := strings.TrimSpace(intent.answer)
-		if answer == "" || m.isDemoAnswerUsed(card.ID, answer) {
-			continue
-		}
-		score := demoIntentScore(intent, questionNorm, targetField)
-		if score > bestScore {
-			bestScore = score
-			bestAnswer = answer
-		}
-	}
-	if bestScore > 0 && bestAnswer != "" {
-		m.markDemoAnswerUsed(card.ID, bestAnswer)
-		m.advanceDemoSectionStepForAnswer(card.ID, bestAnswer)
-		return bestAnswer
-	}
-
-	answers := m.demoScript[card.ID]
-	step := m.demoSectionStep[card.ID]
-	for step < len(answers) && m.isDemoAnswerUsed(card.ID, answers[step]) {
-		step++
-	}
-	if step < len(answers) {
-		m.demoSectionStep[card.ID] = step + 1
-		answer := strings.TrimSpace(answers[step])
-		m.markDemoAnswerUsed(card.ID, answer)
-		return answer
-	}
-
-	// Section-safe fallbacks keep the demo aligned even if question counts vary.
-	switch card.ID {
-	case interview.SectionVision:
-		return "The vibe is simple: open the app, decide quickly, and keep everyone aligned."
-	case interview.SectionStructure:
-		return "We can keep this modular first and split services later only when usage demands it."
-	case interview.SectionConstraints:
-		return "Keep it accessible, privacy-first, and understandable for everyday users."
-	case interview.SectionSynthesis:
-		return "/done"
-	default:
-		return "/done"
-	}
 }
 
 func isAffirmative(s string) bool {

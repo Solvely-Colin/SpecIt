@@ -112,6 +112,11 @@ func (e *Engine) ApplyAnswersFallback() *spec.Spec {
 		}
 	}
 
+	behaviors := buildBehaviorsFromAnswers(out, answers)
+	if behaviors != nil {
+		out.Behaviors = behaviors
+	}
+
 	planning := buildPlanningFromAnswers(out, answers)
 	if planning != nil {
 		out.Planning = planning
@@ -268,6 +273,90 @@ func buildPlanningFromAnswers(current *spec.Spec, answers map[string][]Answer) *
 	}
 	replaceOrAppendPlanningProfile(&planning.Profiles, profile)
 	return planning
+}
+
+func buildBehaviorsFromAnswers(current *spec.Spec, answers map[string][]Answer) *spec.Behaviors {
+	flows := splitList(lastValue(answers, "behavior_flows"))
+	acceptance := splitList(lastValue(answers, "behavior_acceptance"))
+	edgeCases := splitList(lastValue(answers, "behavior_edge_cases"))
+
+	if len(flows) == 0 && len(acceptance) == 0 && len(edgeCases) == 0 {
+		if current == nil || current.Behaviors == nil {
+			return nil
+		}
+		return current.Behaviors
+	}
+
+	featureName := "Core Behavior"
+	if current != nil && strings.TrimSpace(current.Project.Name) != "" {
+		featureName = strings.TrimSpace(current.Project.Name) + " core flows"
+	}
+
+	featureSummary := ""
+	if current != nil {
+		featureSummary = strings.TrimSpace(current.Project.Description)
+	}
+
+	scenarios := make([]spec.BehaviorScenario, 0, len(flows))
+	for _, flow := range flows {
+		scenario := spec.BehaviorScenario{
+			Name:      flow,
+			Goal:      flow,
+			TestLevel: "integration",
+			Priority:  "critical",
+		}
+		if len(acceptance) > 0 {
+			scenario.AcceptanceCriteria = append([]string(nil), acceptance...)
+		}
+		if len(edgeCases) > 0 {
+			scenario.Then = append([]string(nil), edgeCases...)
+		}
+		scenarios = append(scenarios, scenario)
+	}
+
+	if len(scenarios) == 0 {
+		scenario := spec.BehaviorScenario{
+			Name:      "Primary acceptance flow",
+			TestLevel: "integration",
+			Priority:  "critical",
+		}
+		if len(acceptance) > 0 {
+			scenario.AcceptanceCriteria = append([]string(nil), acceptance...)
+		}
+		if len(edgeCases) > 0 {
+			scenario.Then = append([]string(nil), edgeCases...)
+		}
+		scenarios = append(scenarios, scenario)
+	}
+
+	behaviors := &spec.Behaviors{
+		Features: []spec.BehaviorFeature{{
+			Feature:   featureName,
+			Summary:   featureSummary,
+			Scenarios: scenarios,
+		}},
+	}
+
+	if current != nil && current.Behaviors != nil && len(current.Behaviors.Features) > 0 {
+		replaceOrAppendBehaviorFeature(&current.Behaviors.Features, behaviors.Features[0])
+		return current.Behaviors
+	}
+
+	return behaviors
+}
+
+func replaceOrAppendBehaviorFeature(features *[]spec.BehaviorFeature, feature spec.BehaviorFeature) {
+	if features == nil {
+		return
+	}
+	for i := range *features {
+		existing := (*features)[i]
+		if strings.EqualFold(strings.TrimSpace(existing.Feature), strings.TrimSpace(feature.Feature)) {
+			(*features)[i] = feature
+			return
+		}
+	}
+	*features = append(*features, feature)
 }
 
 func wantsRoadmap(raw string) bool {

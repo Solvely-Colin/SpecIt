@@ -424,6 +424,9 @@ func DefaultSections() []Section {
 			Required:    false,
 			Questions: []Question{
 				{ID: "synthesis_confirm", Text: "What did I miss or misunderstand?", Type: QuestionFreeText},
+				{ID: "behavior_flows", Text: "What user-visible flows do we absolutely need to get right first?", Type: QuestionFreeText},
+				{ID: "behavior_acceptance", Text: "For the most important flow, what must be true for us to call it done?", Type: QuestionFreeText},
+				{ID: "behavior_edge_cases", Text: "Which edge cases or failure modes need explicit coverage?", Type: QuestionFreeText},
 				{ID: "phases_want", Text: "Would you like me to generate a development roadmap?", Type: QuestionConfirm},
 				{ID: "planning_framework", Text: "Which planning framework should that roadmap fit best?", Type: QuestionFreeText},
 				{ID: "planning_preferences", Text: "What should the plan optimize for when an AI builder picks it up?", Type: QuestionFreeText},

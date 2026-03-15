@@ -17,6 +17,7 @@ type Credential struct {
 	Expires       int64  `json:"expires"`
 	ProjectID     string `json:"projectId,omitempty"`
 	AccountID     string `json:"accountId,omitempty"`
+	BaseURL       string `json:"baseUrl,omitempty"`
 	EnterpriseURL string `json:"enterpriseUrl,omitempty"`
 }
 

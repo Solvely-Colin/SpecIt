@@ -23,6 +23,11 @@ var exportCmd = &cobra.Command{
 	Use:   "export",
 	Short: "Generate tool config files from a .spec",
 	RunE: func(cmd *cobra.Command, args []string) error {
+		specPath, err := filepath.Abs(exportFile)
+		if err != nil {
+			return fmt.Errorf("resolve spec path: %w", err)
+		}
+
 		outputRoot, err := filepath.Abs(exportOutputDir)
 		if err != nil {
 			return fmt.Errorf("resolve output directory: %w", err)
@@ -31,7 +36,7 @@ var exportCmd = &cobra.Command{
 			return err
 		}
 
-		s, err := spec.Load(exportFile)
+		s, err := spec.Load(specPath)
 		if err != nil {
 			return err
 		}
@@ -42,7 +47,7 @@ var exportCmd = &cobra.Command{
 		if exportFormat != "" {
 			formats = append(formats, export.Format(exportFormat))
 		} else {
-			formats = export.DetectTools(".")
+			formats = export.DetectTools(filepath.Dir(specPath))
 			if len(formats) == 0 {
 				return fmt.Errorf("no supported tools detected; use --format to choose one explicitly")
 			}

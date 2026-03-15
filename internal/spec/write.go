@@ -86,6 +86,14 @@ func (s *Spec) Marshal() ([]byte, error) {
 		appendMapValue(root, "phases", n)
 	}
 
+	if s.Behaviors != nil {
+		n, err := encodeNode(s.Behaviors)
+		if err != nil {
+			return nil, fmt.Errorf("encode behaviors: %w", err)
+		}
+		appendMapValue(root, "behaviors", n)
+	}
+
 	if s.Planning != nil {
 		n, err := encodeNode(s.Planning)
 		if err != nil {

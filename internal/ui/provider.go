@@ -2,19 +2,13 @@ package ui
 
 import (
 	"context"
-	"strings"
-	"time"
-	"unicode/utf8"
 
+	"github.com/charmbracelet/bubbles/list"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/Solvely-Colin/specit/internal/ai"
 )
-
-// ---------------------------------------------------------------------------
-// Provider info wrapper
-// ---------------------------------------------------------------------------
 
 // providerInfo pairs a DetectedProvider with its availability status.
 type providerInfo struct {
@@ -22,25 +16,15 @@ type providerInfo struct {
 	available bool
 }
 
-type providerAutoSelectMsg struct{}
-
-// ---------------------------------------------------------------------------
-// Model
-// ---------------------------------------------------------------------------
-
 // ProviderModel lets the user pick an AI provider from those detected on the
-// system. Unavailable providers are shown greyed-out with setup hints.
+// system. Unavailable providers are shown with a note in the list description.
 type ProviderModel struct {
 	theme        Theme
 	width        int
 	height       int
 	providers    []providerInfo
-	cursor       int
 	hasAvailable bool
-	filter       string
-	panelRect    mouseRect
-	rowRects     []mouseRect
-	rowProvider  []int
+	list         list.Model
 }
 
 // NewProviderModel creates the provider selection screen.
@@ -48,34 +32,51 @@ func NewProviderModel(t Theme, w, h int) *ProviderModel {
 	providers := detectProviders()
 
 	hasAvailable := false
-	cursor := 0
+	items := make([]list.Item, 0, len(providers))
+	firstAvailable := 0
 	for i, p := range providers {
-		if p.available {
-			if !hasAvailable {
-				cursor = i
-			}
+		if p.available && !hasAvailable {
+			firstAvailable = i
 			hasAvailable = true
 		}
+
+		name := providerDisplayName(p.detected.Provider)
+		desc := p.detected.Source
+		if !p.available {
+			desc += " · unavailable"
+		}
+
+		items = append(items, bubbleListItem{
+			title:  name,
+			desc:   desc,
+			filter: name + " " + p.detected.Source,
+			value:  i,
+		})
 	}
 
-	return &ProviderModel{
+	lm := newThemedList(t, "Providers", max(28, w-10), max(10, h-10), items)
+	lm.SetShowStatusBar(false)
+	lm.SetShowPagination(false)
+	lm.SetShowHelp(true)
+	if len(items) > 0 {
+		lm.Select(firstAvailable)
+	}
+
+	m := &ProviderModel{
 		theme:        t,
 		width:        w,
 		height:       h,
 		providers:    providers,
-		cursor:       cursor,
 		hasAvailable: hasAvailable,
+		list:         lm,
 	}
+	m.updateListSize()
+	return m
 }
 
 // Init satisfies ScreenModel.
 func (m *ProviderModel) Init() tea.Cmd {
-	if !isAutoInterviewDemo() || !m.hasAvailable {
-		return nil
-	}
-	return tea.Tick(1200*time.Millisecond, func(time.Time) tea.Msg {
-		return providerAutoSelectMsg{}
-	})
+	return nil
 }
 
 // Update satisfies ScreenModel.
@@ -84,61 +85,26 @@ func (m *ProviderModel) Update(msg tea.Msg) (ScreenModel, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
+		m.updateListSize()
 		return m, nil
-	case providerAutoSelectMsg:
-		if idx, ok := m.selectedProviderIndex(); ok && m.providers[idx].available {
-			selected := m.providers[idx].detected
-			return m, func() tea.Msg {
-				return providerSelectedMsg{provider: selected}
-			}
-		}
-		for _, p := range m.providers {
-			if p.available {
-				selected := p.detected
-				return m, func() tea.Msg {
-					return providerSelectedMsg{provider: selected}
-				}
-			}
-		}
-		return m, nil
-
 	case tea.KeyMsg:
 		switch msg.String() {
-		case "up", "k":
-			m.moveCursor(-1)
-		case "down", "j":
-			m.moveCursor(1)
 		case "enter", "ctrl+j", "ctrl+m":
-			if idx, ok := m.selectedProviderIndex(); ok && m.providers[idx].available {
-				selected := m.providers[idx].detected
+			if info, ok := m.selectedProvider(); ok && info.available {
+				selected := info.detected
 				return m, func() tea.Msg {
 					return providerSelectedMsg{provider: selected}
 				}
 			}
-		case "backspace", "ctrl+h":
-			if m.filter != "" {
-				m.filter = trimLastRune(m.filter)
-				m.ensureCursorVisible()
-			}
-		case "esc":
-			if m.filter != "" {
-				m.filter = ""
-				m.ensureCursorVisible()
-				return m, nil
-			}
+			return m, m.list.NewStatusMessage("Selected provider is not ready yet.")
+		case "esc", "q":
 			return m, tea.Quit
-		case "q":
-			return m, tea.Quit
-		default:
-			if msg.Type == tea.KeyRunes && len(msg.Runes) > 0 {
-				m.filter += string(msg.Runes)
-				m.ensureCursorVisible()
-			}
 		}
-	case tea.MouseMsg:
-		return m, m.handleMouse(msg)
 	}
-	return m, nil
+
+	var cmd tea.Cmd
+	m.list, cmd = m.list.Update(msg)
+	return m, cmd
 }
 
 // View satisfies ScreenModel.
@@ -146,52 +112,28 @@ func (m *ProviderModel) View() string {
 	if m.width == 0 {
 		return ""
 	}
-	if !m.hasAvailable {
+	if len(m.providers) == 0 {
 		return m.viewNoProviders()
 	}
 	return m.viewProviderList()
 }
 
-// ---------------------------------------------------------------------------
-// View helpers
-// ---------------------------------------------------------------------------
-
 func (m *ProviderModel) viewProviderList() string {
 	w := m.width
-
-	// Header bar
 	headerBar := renderAppHeaderBar(m.theme, w, "Select Provider")
 
-	filtered := m.filteredProviderIndexes()
-	m.ensureCursorVisible()
-
-	// Build the provider rows.
-	var rows []string
-	for _, i := range filtered {
-		p := m.providers[i]
-		rows = append(rows, m.renderProvider(i, p))
-	}
-	list := m.theme.Dim.Render("No providers match current filter.")
-	if len(rows) > 0 {
-		list = strings.Join(rows, "\n")
+	headerText := "Found these AI providers on your system:"
+	if !m.hasAvailable {
+		headerText = "Detected providers on your system, but none are ready for the interactive interview yet:"
 	}
 
-	header := m.theme.Body.Render("Found these AI providers on your system:")
-	filterLabel := m.theme.Primary.Render("Filter: ")
-	filterValue := m.theme.Body.Render(m.filter)
-	if strings.TrimSpace(m.filter) == "" {
-		filterValue = m.theme.Dim.Render("type to filter providers")
-	}
-	filterLine := filterLabel + filterValue
-	oauthHint := m.theme.Dim.Italic(true).Render("  Or run: specit auth login")
-
-	inner := lipgloss.JoinVertical(lipgloss.Left,
-		header,
-		filterLine,
+	inner := lipgloss.JoinVertical(
+		lipgloss.Left,
+		m.theme.Body.Render(headerText),
 		"",
-		list,
+		m.list.View(),
 		"",
-		oauthHint,
+		m.theme.Dim.Italic(true).Render("Press enter to continue, or run: specit auth login"),
 	)
 
 	panelWidth := clamp(48, int(0.5*float64(w)), 72)
@@ -202,120 +144,9 @@ func (m *ProviderModel) viewProviderList() string {
 		Width(panelWidth - m.theme.Panel.GetHorizontalFrameSize()).
 		Render(inner)
 	panel := lipgloss.JoinVertical(lipgloss.Left, panelTop, panelBody)
-	m.updateListHitZones(panelWidth, panel, len(rows), filtered)
-
-	// Status bar
-	statusBar := renderAppStatusBar(m.theme, w, [][2]string{
-		{"↑↓", "select"},
-		{"type", "filter"},
-		{"⌫", "clear"},
-		{"enter", "confirm"},
-		{"esc", "quit"},
-	}, "")
 
 	centered := lipgloss.Place(w, m.height-2, lipgloss.Center, lipgloss.Center, panel)
-
-	return lipgloss.JoinVertical(lipgloss.Left, headerBar, centered, statusBar)
-}
-
-func (m *ProviderModel) updateListHitZones(panelWidth int, panel string, rowCount int, filtered []int) {
-	panelH := lipgloss.Height(panel)
-	panelX := max(0, (m.width-panelWidth)/2)
-	panelY := 1 + max(0, (m.height-2-panelH)/2) // header is line 0
-	m.panelRect = mouseRect{x: panelX, y: panelY, w: panelWidth, h: panelH}
-	m.rowProvider = append([]int(nil), filtered...)
-
-	rowStartY := panelY + 5 // panel top + body padding + header/filter/blank lines
-	m.rowRects = make([]mouseRect, 0, rowCount)
-	for i := 0; i < rowCount; i++ {
-		m.rowRects = append(m.rowRects, mouseRect{x: panelX + 1, y: rowStartY + i, w: panelWidth - 2, h: 1})
-	}
-}
-
-func (m *ProviderModel) handleMouse(msg tea.MouseMsg) tea.Cmd {
-	if !m.hasAvailable {
-		return nil
-	}
-	if msg.Action != tea.MouseActionPress {
-		return nil
-	}
-
-	switch msg.Button {
-	case tea.MouseButtonWheelUp:
-		m.moveCursor(-1)
-		return nil
-	case tea.MouseButtonWheelDown:
-		m.moveCursor(1)
-		return nil
-	case tea.MouseButtonLeft:
-		for i, rect := range m.rowRects {
-			if !rect.contains(msg.X, msg.Y) {
-				continue
-			}
-			if i >= len(m.rowProvider) {
-				return nil
-			}
-			providerIdx := m.rowProvider[i]
-			m.cursor = providerIdx
-			if m.providers[providerIdx].available {
-				selected := m.providers[providerIdx].detected
-				return func() tea.Msg { return providerSelectedMsg{provider: selected} }
-			}
-			return nil
-		}
-	}
-
-	return nil
-}
-
-func (m *ProviderModel) renderProvider(idx int, p providerInfo) string {
-	selected := idx == m.cursor
-
-	// Cursor indicator.
-	cursor := "   "
-	if selected {
-		cursor = m.theme.Primary.Render(" ▸ ")
-	}
-
-	// Availability bullet with ◆/◇ instead of ●/○.
-	var bullet string
-	if p.available {
-		if selected {
-			bullet = m.theme.Primary.Render("◆")
-		} else {
-			bullet = m.theme.Success.Render("◆")
-		}
-	} else {
-		bullet = m.theme.Dim.Render("◇")
-	}
-
-	// Provider display name.
-	name := providerDisplayName(p.detected.Provider)
-	var styledName string
-	if selected && p.available {
-		styledName = m.theme.ActiveItem.Render(name)
-	} else if p.available {
-		styledName = m.theme.Body.Render(name)
-	} else {
-		styledName = m.theme.Dim.Render(name)
-	}
-
-	// Detection source.
-	var styledSource string
-	if selected && p.available {
-		styledSource = m.theme.Secondary.Render(p.detected.Source)
-	} else {
-		styledSource = m.theme.Dim.Render(p.detected.Source)
-	}
-
-	row := cursor + bullet + "  " + styledName + "    " + styledSource
-
-	// Highlight entire row with subtle background tint when selected.
-	if selected && p.available {
-		row = lipgloss.NewStyle().Background(m.theme.Colors.Surface).Render(row)
-	}
-
-	return row
+	return lipgloss.JoinVertical(lipgloss.Left, headerBar, centered)
 }
 
 func (m *ProviderModel) viewNoProviders() string {
@@ -360,84 +191,24 @@ func (m *ProviderModel) viewNoProviders() string {
 	return lipgloss.JoinVertical(lipgloss.Left, headerBar, centered, statusBar)
 }
 
-// ---------------------------------------------------------------------------
-// Cursor movement
-// ---------------------------------------------------------------------------
-
-func (m *ProviderModel) moveCursor(dir int) {
-	filtered := m.filteredProviderIndexes()
-	if len(filtered) == 0 {
-		return
-	}
-
-	pos := 0
-	found := false
-	for i, idx := range filtered {
-		if idx == m.cursor {
-			pos = i
-			found = true
-			break
-		}
-	}
-	if !found {
-		m.cursor = filtered[0]
-		return
-	}
-	pos = (pos + dir + len(filtered)) % len(filtered)
-	m.cursor = filtered[pos]
+func (m *ProviderModel) updateListSize() {
+	panelWidth := clamp(48, int(0.5*float64(m.width)), 72)
+	innerWidth := max(24, panelWidth-m.theme.Panel.GetHorizontalFrameSize())
+	bodyHeight := max(10, m.height-12)
+	m.list.SetSize(innerWidth, bodyHeight)
 }
 
-func (m *ProviderModel) filteredProviderIndexes() []int {
-	filter := strings.ToLower(strings.TrimSpace(m.filter))
-	out := make([]int, 0, len(m.providers))
-	for i, p := range m.providers {
-		if filter == "" {
-			out = append(out, i)
-			continue
-		}
-		target := strings.ToLower(providerDisplayName(p.detected.Provider) + " " + p.detected.Source)
-		if strings.Contains(target, filter) {
-			out = append(out, i)
-		}
+func (m *ProviderModel) selectedProvider() (providerInfo, bool) {
+	selected, ok := m.list.SelectedItem().(bubbleListItem)
+	if !ok {
+		return providerInfo{}, false
 	}
-	return out
+	idx, ok := selected.value.(int)
+	if !ok || idx < 0 || idx >= len(m.providers) {
+		return providerInfo{}, false
+	}
+	return m.providers[idx], true
 }
-
-func (m *ProviderModel) ensureCursorVisible() {
-	filtered := m.filteredProviderIndexes()
-	if len(filtered) == 0 {
-		m.cursor = -1
-		return
-	}
-	for _, idx := range filtered {
-		if idx == m.cursor {
-			return
-		}
-	}
-	m.cursor = filtered[0]
-}
-
-func (m *ProviderModel) selectedProviderIndex() (int, bool) {
-	if m.cursor < 0 || m.cursor >= len(m.providers) {
-		return 0, false
-	}
-	return m.cursor, true
-}
-
-func trimLastRune(s string) string {
-	if s == "" {
-		return s
-	}
-	_, size := utf8.DecodeLastRuneInString(s)
-	if size <= 0 || size > len(s) {
-		return ""
-	}
-	return s[:len(s)-size]
-}
-
-// ---------------------------------------------------------------------------
-// Provider detection
-// ---------------------------------------------------------------------------
 
 // detectProviders uses the centralized ai.DetectProviders and wraps results
 // as providerInfo with availability status.
@@ -445,9 +216,13 @@ func detectProviders() []providerInfo {
 	detected := ai.DetectProviders(context.Background())
 	providers := make([]providerInfo, 0, len(detected))
 	for _, d := range detected {
+		available, reason := providerAvailability(d)
+		if reason != "" {
+			d.Source = d.Source + " · " + reason
+		}
 		providers = append(providers, providerInfo{
 			detected:  d,
-			available: true,
+			available: available,
 		})
 	}
 	return providers

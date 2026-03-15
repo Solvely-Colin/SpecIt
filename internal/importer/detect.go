@@ -26,10 +26,10 @@ func DetectConfigs(projectRoot string) []DetectedSource {
 	} else if pathIsDir(filepath.Join(projectRoot, ".cursor", "rules")) {
 		sources = append(sources, DetectedSource{Format: FormatCursor, Path: filepath.Join(projectRoot, ".cursor", "rules")})
 	}
-	if pathExists(filepath.Join(projectRoot, ".windsurfrules")) {
+	if pathIsFile(filepath.Join(projectRoot, ".windsurfrules")) {
 		sources = append(sources, DetectedSource{Format: FormatWindsurf, Path: filepath.Join(projectRoot, ".windsurfrules")})
 	}
-	if pathExists(filepath.Join(projectRoot, ".clinerules")) {
+	if pathIsFile(filepath.Join(projectRoot, ".clinerules")) {
 		sources = append(sources, DetectedSource{Format: FormatCline, Path: filepath.Join(projectRoot, ".clinerules")})
 	}
 	if pathIsFile(filepath.Join(projectRoot, "copilot-instructions.md")) {
@@ -54,8 +54,14 @@ func ResolveFrom(projectRoot string, from string) (DetectedSource, error) {
 		}
 		return DetectedSource{Format: FormatCursor, Path: filepath.Join(projectRoot, ".cursor", "rules")}, nil
 	case "windsurf", ".windsurfrules":
+		if !pathIsFile(filepath.Join(projectRoot, ".windsurfrules")) {
+			return DetectedSource{}, fmt.Errorf("source path does not exist: %s", filepath.Join(projectRoot, ".windsurfrules"))
+		}
 		return DetectedSource{Format: FormatWindsurf, Path: filepath.Join(projectRoot, ".windsurfrules")}, nil
 	case "cline", ".clinerules":
+		if !pathIsFile(filepath.Join(projectRoot, ".clinerules")) {
+			return DetectedSource{}, fmt.Errorf("source path does not exist: %s", filepath.Join(projectRoot, ".clinerules"))
+		}
 		return DetectedSource{Format: FormatCline, Path: filepath.Join(projectRoot, ".clinerules")}, nil
 	case "copilot", "copilot-instructions.md", "copilot instructions":
 		if pathIsFile(filepath.Join(projectRoot, "copilot-instructions.md")) {

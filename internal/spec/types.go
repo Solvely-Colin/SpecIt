@@ -28,6 +28,9 @@ type Spec struct {
 	// Phases is an optional ordered build plan.
 	Phases []Phase `yaml:"phases,omitempty" json:"phases,omitempty"`
 
+	// Behaviors captures user-visible behavior specs and acceptance scenarios.
+	Behaviors *Behaviors `yaml:"behaviors,omitempty" json:"behaviors,omitempty"`
+
 	// Planning stores framework-specific planning profiles derived from the same project context.
 	Planning *Planning `yaml:"planning,omitempty" json:"planning,omitempty"`
 
@@ -120,6 +123,31 @@ type Phase struct {
 	Description string   `yaml:"description,omitempty" json:"description,omitempty"`
 	Tasks       []string `yaml:"tasks,omitempty" json:"tasks,omitempty"`
 	Status      string   `yaml:"status,omitempty" json:"status,omitempty"` // planned, in_progress, done
+}
+
+// Behaviors stores framework-agnostic behavior specs and acceptance scenarios.
+type Behaviors struct {
+	Features []BehaviorFeature `yaml:"features,omitempty" json:"features,omitempty"`
+}
+
+// BehaviorFeature groups related acceptance scenarios under one product area.
+type BehaviorFeature struct {
+	Feature   string             `yaml:"feature" json:"feature"`
+	Summary   string             `yaml:"summary,omitempty" json:"summary,omitempty"`
+	Actors    []string           `yaml:"actors,omitempty" json:"actors,omitempty"`
+	Scenarios []BehaviorScenario `yaml:"scenarios,omitempty" json:"scenarios,omitempty"`
+}
+
+// BehaviorScenario describes a business-relevant outcome and its acceptance boundaries.
+type BehaviorScenario struct {
+	Name               string   `yaml:"name" json:"name"`
+	Goal               string   `yaml:"goal,omitempty" json:"goal,omitempty"`
+	Given              []string `yaml:"given,omitempty" json:"given,omitempty"`
+	When               []string `yaml:"when,omitempty" json:"when,omitempty"`
+	Then               []string `yaml:"then,omitempty" json:"then,omitempty"`
+	AcceptanceCriteria []string `yaml:"acceptance_criteria,omitempty" json:"acceptance_criteria,omitempty"`
+	TestLevel          string   `yaml:"test_level,omitempty" json:"test_level,omitempty"`
+	Priority           string   `yaml:"priority,omitempty" json:"priority,omitempty"`
 }
 
 // Planning stores named planning profiles so users can switch frameworks without re-interviewing.

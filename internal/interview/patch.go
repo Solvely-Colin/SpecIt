@@ -244,7 +244,7 @@ func validatePatchSlice(path string, values []any, node string) error {
 	if node == "" || node == "slice_scalar" {
 		return nil
 	}
-	if node == "slice_phase" || node == "slice_concept" || node == "slice_module" || node == "slice_service" || node == "slice_boundary" || node == "slice_profile" {
+	if node == "slice_phase" || node == "slice_concept" || node == "slice_module" || node == "slice_service" || node == "slice_boundary" || node == "slice_profile" || node == "slice_feature" || node == "slice_scenario" {
 		elemNode := strings.TrimPrefix(node, "slice_")
 		for i, item := range values {
 			itemMap, ok := item.(map[string]any)
@@ -271,6 +271,7 @@ func allowedKeys(node string) map[string]string {
 			"style":        "style",
 			"constraints":  "constraints",
 			"phases":       "slice_phase",
+			"behaviors":    "behaviors",
 			"planning":     "planning",
 			"agents":       "agents",
 			"extensions":   "map_any",
@@ -303,6 +304,21 @@ func allowedKeys(node string) map[string]string {
 		return map[string]string{"always": "slice_scalar", "never": "slice_scalar", "security": "slice_scalar", "performance": "slice_scalar", "accessibility": "slice_scalar", "custom": "map_any"}
 	case "phase":
 		return map[string]string{"name": "", "description": "", "tasks": "slice_scalar", "status": ""}
+	case "behaviors":
+		return map[string]string{"features": "slice_feature"}
+	case "feature":
+		return map[string]string{"feature": "", "summary": "", "actors": "slice_scalar", "scenarios": "slice_scenario"}
+	case "scenario":
+		return map[string]string{
+			"name":                "",
+			"goal":                "",
+			"given":               "slice_scalar",
+			"when":                "slice_scalar",
+			"then":                "slice_scalar",
+			"acceptance_criteria": "slice_scalar",
+			"test_level":          "",
+			"priority":            "",
+		}
 	case "planning":
 		return map[string]string{"active_profile": "", "profiles": "slice_profile"}
 	case "profile":
